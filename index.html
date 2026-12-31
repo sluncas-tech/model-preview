@@ -11,7 +11,8 @@
     <aside id="panel">
       <h1>Město ve svahu</h1>
       <div class="row" role="group" aria-label="Scéna">
-        <button id="ctvrt" aria-pressed="true">Čtvrť (02)</button>
+        <button id="nepravidelna" aria-pressed="true">Křivá (04)</button>
+        <button id="ctvrt" aria-pressed="false">Čtvrť (02)</button>
         <button id="ulice" aria-pressed="false">Ulice (01)</button>
       </div>
       <div class="row">
@@ -19,10 +20,24 @@
         <button id="fit" title="Klávesa C">Celý model</button>
         <button id="night" title="Klávesa N" aria-pressed="false">Noc</button>
       </div>
-      <div class="row" role="group" aria-label="Materiály vozovky, chodníku a omítky">
+      <div class="row grid" role="group" aria-label="Materiály vozovky, chodníku a omítky">
         <button id="matA" title="A: procedurální, klávesa 1">Původní</button>
         <button id="matB" title="B: bitmapový, klávesa 2">Bitmapy</button>
         <button id="matC" title="C: hybridní, klávesa 3">Hybrid</button>
+        <button id="matD" title="D: hybrid s vozovkou z jednotlivých kamenů, klávesa 4">Kameny</button>
+      </div>
+      <div id="paveBox">
+        <label for="stone">Velikost kamene <output id="stoneValue"></output></label>
+        <input type="range" id="stone" min="0.75" max="5" step="0.25" />
+        <div class="row">
+          <button data-stone="1">1×</button><button data-stone="2">2×</button><button data-stone="3">3×</button><button data-stone="4">4×</button>
+        </div>
+        <label for="joint">Spára z šířky řady <output id="jointValue"></output></label>
+        <input type="range" id="joint" min="0.04" max="0.3" step="0.02" />
+        <p class="small" id="paveInfo"></p>
+      </div>
+      <div class="row" role="group" aria-label="Měřítko pevného pohledu">
+        <button data-zoom="10.3">10,3</button><button data-zoom="20">20</button><button data-zoom="36">36 px/m</button>
       </div>
       <div id="notice" role="alert"></div>
       <div id="status" role="status"></div>
@@ -46,7 +61,7 @@
         <div class="row"><button id="measure" type="button">Změřit</button></div>
         <pre id="report"></pre>
       </details>
-      <p class="small">Levé tlačítko otáčí, pravé posouvá, kolečko přibližuje. Klávesy: R pevný pohled, C celý model, N den a noc, G náhodný seed, 1 až 3 materiály.</p>
+      <p class="small">Levé tlačítko otáčí, pravé posouvá, kolečko přibližuje. Klávesy: R pevný pohled, C celý model, N den a noc, G náhodný seed, 1 až 4 materiály.</p>
     </aside>
     <script type="module" src="/src/main.ts"></script>
   </body>

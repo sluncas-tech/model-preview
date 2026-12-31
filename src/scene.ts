@@ -5,9 +5,13 @@ import { buildDistrict, type District } from './district';
 import { Materials } from './materials';
 import { Rng } from './rng';
 import { buildGround, buildProps } from './street';
-import { Terrain } from './terrain';
+import { Terrain, Z } from './terrain';
+import { Axis, Network } from './network';
+import { buildQuarter } from './quarter';
+import type { Rect } from './ground';
 
-export type SceneId = 'ctvrt' | 'ulice';
+export type SceneId = 'nepravidelna' | 'ctvrt' | 'ulice';
+export const SCENES: readonly SceneId[] = ['nepravidelna', 'ctvrt', 'ulice'];
 
 export interface StreetModel {
   scene: SceneId;
@@ -23,6 +27,9 @@ export interface StreetModel {
   buildMs: number;
   terrain?: Terrain;
   district?: District;
+  /** Osy ulic a rozsah modelu: vstup pro pokládku kamenů. */
+  net: Network;
+  area: Rect;
   dispose(): void;
 }
 
@@ -32,7 +39,7 @@ export function buildScene(scene: SceneId, seed: string): StreetModel {
   const materials = new Materials();
   const b = new Builder(materials);
   const lights: Lights = { warm: [] };
-  let part: Pick<StreetModel, 'row' | 'centre' | 'shadowRadius' | 'terrain' | 'district'>;
+  let part: Pick<StreetModel, 'row' | 'centre' | 'shadowRadius' | 'terrain' | 'district' | 'net' | 'area'>;
 
   if (scene === 'ulice') {
     const plan = planRow(rng.fork('domy'));
@@ -42,10 +49,12 @@ export function buildScene(scene: SceneId, seed: string): StreetModel {
     buildGround(b, terrain, row, stairX);
     for (const p of row) buildHouse(b, p, rowSite(b, p, row, terrain), rng, lights);
     buildProps(b, terrain, row, stairX, rng.fork('vybaveni'), lights);
-    part = { row, terrain, centre: new THREE.Vector3((plan.x0 + plan.x1) / 2, terrain.street(0) + 3.2, 0), shadowRadius: 46 };
+    const zr = (Z.curbN + Z.curbS) / 2;
+    const net = new Network([new Axis('Ulice', [{ x: terrain.xMin - 5, z: zr }, { x: 0, z: zr }, { x: terrain.xMax + 5, z: zr }], (Z.curbS - Z.curbN) / 2, 2)], [], 0);
+    part = { net, area: { x0: terrain.xMin, x1: terrain.xMax, z0: Z.curbN - 1, z1: Z.curbS + 1 }, row, terrain, centre: new THREE.Vector3((plan.x0 + plan.x1) / 2, terrain.street(0) + 3.2, 0), shadowRadius: 46 };
   } else {
-    const district = buildDistrict(b, rng.fork('ctvrt'), lights);
-    part = { row: district.row, district, centre: district.centre, shadowRadius: district.shadowRadius };
+    const district = scene === 'ctvrt' ? buildDistrict(b, rng.fork('ctvrt'), lights) : buildQuarter(b, rng.fork('nepravidelna'), lights);
+    part = { net: district.net, area: district.ground.bounds, row: district.row, district, centre: district.centre, shadowRadius: district.shadowRadius };
   }
   const group = b.finish();
   const buildMs = performance.now() - t0;

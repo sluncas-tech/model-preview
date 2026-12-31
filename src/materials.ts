@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { GUTTER, TILE, type BakedPaving } from './pavingBake';
 
 /**
  * Všechny povrchy se počítají ze světové pozice, nepotřebují UV a na styku
@@ -6,10 +7,11 @@ import * as THREE from 'three';
  *   A  původní procedurální
  *   B  bitmapa v nominálním měřítku
  *   C  hybrid: bitmapa a místní procedurální vlhkost, špína a barevné odchylky
+ *   D  jako C, ale vozovku skládají jednotlivé kameny (upečené v pavingBake.ts)
  * Režim je společná uniformní proměnná, přepnutí proto nic nepřekládá znovu.
  */
-export type MaterialMode = 'A' | 'B' | 'C';
-const MODES: readonly MaterialMode[] = ['A', 'B', 'C'];
+export type MaterialMode = 'A' | 'B' | 'C' | 'D';
+const MODES: readonly MaterialMode[] = ['A', 'B', 'C', 'D'];
 export type Surface =
   | 'plaster' | 'stone' | 'trim' | 'slab' | 'cobble' | 'road' | 'grass' | 'earth' | 'tile' | 'wood' | 'timber' | 'louver'
   | 'paint' | 'iron' | 'glass' | 'lit' | 'pane' | 'bulb' | 'shop' | 'leaf' | 'cloth';
@@ -83,6 +85,20 @@ const MAPPED_BODY: Partial<Record<Surface, string>> = {
   road: /* glsl */ `
     vec2 p=face(); if(abs(vWN.y)>.6) p.y=-p.y;
     vec3 t=texture2D(uTex,p/uMetres).rgb*(c/vec3(.2664,.2384,.1946));
+    if(uMode==3){
+      // Upečené kameny; derivace ze spojité polohy, aby na hranicích dlaždic nevznikl šev.
+      vec2 q=(vW.xz-uPaveOrigin)/uPaveTile.x; ivec2 k=ivec2(floor(q));
+      float full=uPaveTile.x+2.*uPaveTile.y;
+      vec2 uv=(fract(q)*uPaveTile.x+uPaveTile.y)/full;
+      int l=uPaveLayer[clamp(k.y*uPaveCols+k.x,0,63)];
+      t=l<0?vec3(.04,.03,.02):textureGrad(uPave,vec3(uv,float(l)),dFdx(vW.xz)/full,dFdy(vW.xz)/full).rgb;
+      // Místní efekty jen v měřítku větším než kámen a slabší než u opakované bitmapy.
+      float a=fbm(vW*.28), b=fbm(vW*.9+17.);
+      t*=.88+.26*a;
+      t=mix(t,vec3(.17,.14,.10)*(.6+.8*b),.20*smoothstep(.58,.74,b));
+      gDamp=.8*smoothstep(.56,.71,fbm(vW*.33+9.)+.12*(b-.5));
+      t*=1.-.30*gDamp;
+    }
     if(uMode==2){
       // Bitmapa nese kameny a spáry; doplňuje se jen to, co je větší než dlaždice.
       float a=fbm(vW*.28), b=fbm(vW*.9+17.);
@@ -98,7 +114,7 @@ const MAPPED_BODY: Partial<Record<Surface, string>> = {
     vec3 src=c; { PROCEDURAL } vec3 proc=c; c=src;
     vec2 p=face(); if(abs(vWN.y)>.6) p.y=-p.y;
     vec3 t=texture2D(uTex,p/uMetres).rgb*(c/vec3(.5089,.4508,.3467));
-    if(uMode==2){
+    if(uMode>=2){
       float a=fbm(vW*.3+5.), b=fbm(vW*1.1+23.);
       t*=.83+.38*a;
       t*=mix(vec3(1.05,1.,.93),vec3(.95,1.,1.05),smoothstep(.36,.62,fbm(vW*.2+60.)));
@@ -132,6 +148,7 @@ const MAPPED_BODY: Partial<Record<Surface, string>> = {
     }`,
 };
 MAPPED_BODY.cobble = MAPPED_BODY.road;
+const PAVED = `uniform highp sampler2DArray uPave; uniform int uPaveLayer[64]; uniform vec2 uPaveOrigin; uniform vec2 uPaveTile; uniform int uPaveCols;\n`;
 
 const BASE: Record<Surface, THREE.MeshStandardMaterialParameters> = {
   plaster: { roughness: 0.95 }, stone: { roughness: 0.95 }, trim: { roughness: 0.9 }, slab: { roughness: 0.9 },
@@ -153,15 +170,30 @@ export class Materials {
   static salt = '';
   private static mode = { value: 0 };
   private static maps = new Map<string, THREE.Texture>();
+  private static empty = new THREE.DataArrayTexture(new Uint8Array(4), 1, 1, 1);
+  private static pave = {
+    uPave: { value: Materials.empty as THREE.Texture }, uPaveLayer: { value: new Array<number>(64).fill(-1) },
+    uPaveOrigin: { value: new THREE.Vector2() }, uPaveTile: { value: new THREE.Vector2(TILE, GUTTER) }, uPaveCols: { value: 1 },
+  };
+  static stones: THREE.Texture | null = null;
+
+  /** Vymění upečenou vozovku; null vrátí prázdnou. */
+  static setPaving(p: BakedPaving | null): void {
+    const u = Materials.pave;
+    u.uPave.value = p?.texture ?? Materials.empty;
+    u.uPaveLayer.value = p?.layer ?? new Array<number>(64).fill(-1);
+    if (p) { u.uPaveOrigin.value.copy(p.origin); u.uPaveCols.value = p.cols; }
+  }
 
   static setMode(m: MaterialMode): void {
     Materials.mode.value = MODES.indexOf(m);
   }
   /** Načte bitmapy jednou pro všechny scény. Sítě je dostanou přes společnou instanci textury. */
   static load(anisotropy: number, loader = new THREE.TextureLoader()): Promise<void[]> {
-    const files = new Set(Object.values(BITMAP).map((b) => b.file));
+    const files = new Set([...Object.values(BITMAP).map((b) => b.file), 'road-stones']);
     return Promise.all([...files].map(async (f) => {
       const t = await loader.loadAsync(`${import.meta.env.BASE_URL}textures/${f}.webp`);
+      if (f === 'road-stones') { t.flipY = false; Materials.stones = t; }
       t.colorSpace = THREE.SRGBColorSpace;
       t.wrapS = t.wrapT = THREE.RepeatWrapping;
       t.minFilter = THREE.LinearMipmapLinearFilter;
@@ -180,6 +212,7 @@ export class Materials {
     m = new THREE.MeshStandardMaterial({ vertexColors: true, ...BASE[kind] });
     const body = BODY[kind];
     const map = BITMAP[kind];
+    const paved = kind === 'road' || kind === 'cobble';
     if (body || Materials.salt) {
       const code = map ? `if(uMode==0){ ${body} } else { ${MAPPED_BODY[kind]!.replace('PROCEDURAL', body!)} }` : (body ?? '');
       m.onBeforeCompile = (s) => {
@@ -190,11 +223,12 @@ export class Materials {
           .replace('#include <project_vertex>',
             '#include <project_vertex>\nvW=(modelMatrix*vec4(transformed,1.)).xyz; vWN=mat3(modelMatrix)*normal;');
         s.fragmentShader = s.fragmentShader
-          .replace('#include <common>', `#include <common>\n${NOISE}${map ? MAPPED : ''}`)
+          .replace('#include <common>', `#include <common>\n${NOISE}${map ? MAPPED : ''}${paved ? PAVED : ''}`)
           .replace('#include <color_fragment>', `#include <color_fragment>\n{ vec3 c=diffuseColor.rgb; ${code}\n diffuseColor.rgb=c; ${Materials.salt} }`);
         if (map) {
           s.uniforms.uTex = { value: Materials.maps.get(map.file) };
           s.uniforms.uMode = Materials.mode;
+          if (paved) Object.assign(s.uniforms, Materials.pave);
           s.uniforms.uMetres = { value: map.metres };
           s.uniforms.uMean = { value: new THREE.Vector3(...map.mean) };
           s.uniforms.uRough = { value: map.roughness };

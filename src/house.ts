@@ -130,6 +130,11 @@ export interface Site {
     street: { west: boolean; east: boolean };
     passage: boolean;
     entries: Entry[];
+    /**
+     * Lichoběžníkový půdorys: X zadního levého a pravého rohu. Zadní stěna je
+     * rovnoběžná s průčelím, boky mohou běžet šikmo podle parcely.
+     */
+    taper?: { left: number; right: number };
   };
 }
 
@@ -158,12 +163,15 @@ export function buildHouse(b: Builder, p: Placed, site: Site, root: Rng, lights:
   const rng = root.fork(`detail-${s.index}`);
   const W = s.width;
   const D = s.depth;
+  const tp = urban?.taper;
+  const lenW = tp ? Math.hypot(D, tp.left) : D;
+  const lenE = tp ? Math.hypot(D, tp.right - W) : D;
   const st: Style = { wall: s.wall, trim: s.trim, shutter: s.shutter, joinery: s.joinery };
   const { west, east } = site;
   const ground = site.ground.front;
   const gMin = range(ground, 0, W).min;
   const deep = (urban
-    ? Math.min(gMin, range(site.ground.back, 0, W).min, range(site.ground.west, 0, D).min, range(site.ground.east, 0, D).min)
+    ? Math.min(gMin, range(site.ground.back, tp?.left ?? 0, tp?.right ?? W).min, range(site.ground.west, 0, lenW).min, range(site.ground.east, 0, lenE).min)
     : gMin) - 0.8;
   b.setPlaster(floorY, eave);
 
@@ -229,10 +237,11 @@ export function buildHouse(b: Builder, p: Placed, site: Site, root: Rng, lights:
         draw.push(() => { b.box('glass', [o.u - 0.25, o.u + 0.25], [o.y, o.y + o.h], [-0.2, -0.18], 0x2c3336); surround(b, o, 0.08, s.trim); });
       }
     }
-    wall(b, [[0, floorY], [W, floorY], [W, eave], [0, eave]], ops, s.wall);
+    const mitre = tp ? cornerMitres(W, D, tp) : null;
+    wall(b, [[0, floorY], [W, floorY], [W, eave], [0, eave]], ops, s.wall, mitre ? [mitre.fl, mitre.fr, W] : undefined);
     for (const d of draw) d();
     mouldings(b, s, floorY, eave);
-    plinth(b, W, floorY, deep, ground);
+    plinth(b, W, floorY, deep, ground, tp ? 0 : -WALL);
 
     // ── Boční a zadní stěny ───────────────────────────────────
     const gable: P2[] = s.roof === 'sedlová'
@@ -278,8 +287,8 @@ export function buildHouse(b: Builder, p: Placed, site: Site, root: Rng, lights:
 
     // ── Střecha ───────────────────────────────────────────────
     const lower = (n?: { eave: number }) => !n || n.eave < eave;
-    const roof = { width: W, depth: D, eave, pitch: s.pitch, tone: rng.range(0.88, 1.08), overWest: !west ? 0.16 : lower(west) ? 0.08 : 0, overEast: !east ? 0.16 : lower(east) ? 0.08 : 0 };
-    if (s.roof === 'sedlová' && urban && (urban.hip.west || urban.hip.east)) hipRoof(b, roof, urban.hip, rng.fork('strecha'));
+    const roof = { width: W, depth: D, eave, pitch: s.pitch, tone: rng.range(0.88, 1.08), overWest: !west ? 0.16 : lower(west) ? 0.08 : 0, overEast: !east ? 0.16 : lower(east) ? 0.08 : 0, ...(tp ? { taper: { left: tp.left, right: tp.right - W } } : {}) };
+    if (s.roof === 'sedlová' && urban && (tp || urban.hip.west || urban.hip.east)) hipRoof(b, roof, urban.hip, rng.fork('strecha'));
     else if (s.roof === 'sedlová') gableRoof(b, roof, rng.fork('strecha'));
     else terraceRoof(b, roof, s.wall, s.trim, rng.fork('strecha'));
 
@@ -298,6 +307,13 @@ export function buildHouse(b: Builder, p: Placed, site: Site, root: Rng, lights:
   });
 }
 
+/** Zkosení rubu zdí v rozích lichoběžníku (f/b průčelí a zadní, l/r levý a pravý roh při pohledu na líc). */
+function cornerMitres(W: number, D: number, t: { left: number; right: number }) {
+  const m = (angle: number) => WALL / Math.tan(angle / 2);
+  const west = Math.atan2(D, t.left), east = Math.atan2(D, W - t.right);
+  return { fl: m(west), fr: m(east), bl: m(Math.PI - east), br: m(Math.PI - west) };
+}
+
 /**
  * Volné stěny domu ve čtvrti. Každé okno i kus soklu se ptá okolí, zda je
  * na daném místě venku volno; uliční boky rohových domů dostanou i přízemí.
@@ -307,22 +323,30 @@ function urbanWalls(b: Builder, p: Placed, site: Site, st: Style, levels: readon
   const u_ = site.urban!;
   const W = s.width;
   const D = s.depth;
+  const tp = u_.taper;
+  const mitre = tp ? cornerMitres(W, D, tp) : null;
+  const lenW = tp ? Math.hypot(D, tp.left) : D;
+  const lenE = tp ? Math.hypot(D, tp.right - W) : D;
+  const backX = tp?.right ?? W;
+  const apex = eave + (D / 2) * s.pitch;
+  // Štít lichoběžníku: celá délka boku, hřeben uprostřed
+  const side = (len: number, hip: boolean): P2[] => hip || s.roof === 'terasa' ? [[0, deep], [len, deep], [len, eave], [0, eave]] : [[0, deep], [len, deep], [len, eave], [len / 2, apex], [0, eave]];
   const flat: P2[] = [[WALL, deep], [D - WALL, deep], [D - WALL, eave], [WALL, eave]];
   const top = s.roof === 'sedlová' ? eave - 0.14 : eave;
 
-  const face = (side: Side, len: number, shape: readonly P2[], v: (u: number) => number, street: boolean): void => {
+  const face = (side: Side, len: number, shape: readonly P2[], v: (u: number) => number, street: boolean, miter?: readonly [number, number, number]): void => {
     const g = (u: number) => site.ground[side](v(u));
     const free = (u: number, y: number) => u_.open(side, v(u), y);
-    const n = Math.max(2, Math.round((len - 1.4) / 2.75));
+    const n = len < 3.4 ? 1 : Math.max(2, Math.round((len - 1.4) / 2.75));
     const units: { o: Opening; opt: WindowOpts; balcony: boolean }[] = [];
     const ops: Opening[] = [];
     [floorY, ...levels].forEach((ly, f) => {
       const h = f ? Math.min(1.5, s.floors[f - 1]! - 1.25) : 1.45;
       for (let i = 0; i < n; i++) {
-        const u = 1.15 + ((len - 2.3) * i) / (n - 1);
+        const u = n === 1 ? len / 2 : 1.15 + ((len - 2.3) * i) / (n - 1);
         const y = ly + (f ? 0.92 : 1.05);
         if (![u - 0.95, u, u + 0.95].every((q) => free(q, y - 0.25) && free(q, y + h + 0.3) && y > g(q) + 0.75)) continue;
-        if (u_.passage && side === 'back' && Math.abs(u - (W - doorU)) < 2 && y < floorY + s.ground) continue;
+        if (u_.passage && side === 'back' && Math.abs(u - (backX - doorU)) < 2 && y < floorY + s.ground) continue;
         // Pavlač do dvora
         const bal = side === 'back' && f > 0 && rng.chance(0.3) && [u - 1, u + 1].every((q) => q > 0.2 && q < len - 0.2 && ly > g(q) + 2.2);
         const o: Opening = bal ? { u, y: ly + 0.03, w: 0.95, h: h + 0.86 } : { u, y, w: 0.95, h };
@@ -334,9 +358,9 @@ function urbanWalls(b: Builder, p: Placed, site: Site, st: Style, levels: readon
       }
     });
     const holes = [...ops];
-    if (u_.passage && side === 'back') holes.push(archOpening(s, W - doorU, floorY));
-    wall(b, shape, holes, s.wall);
-    if (u_.passage && side === 'back') surround(b, archOpening(s, W - doorU, floorY), 0.18, s.trim, 0.08);
+    if (u_.passage && side === 'back') holes.push(archOpening(s, backX - doorU, floorY));
+    wall(b, shape, holes, s.wall, miter);
+    if (u_.passage && side === 'back') surround(b, archOpening(s, backX - doorU, floorY), 0.18, s.trim, 0.08);
     for (const q of units) {
       windowUnit(b, q.o, st, rng, q.opt);
       if (q.balcony) balcony(b, q.o.u, q.o.y - 0.03, 1.95, st, rng, 0.85);
@@ -348,7 +372,7 @@ function urbanWalls(b: Builder, p: Placed, site: Site, st: Style, levels: readon
       const [a, c] = [i * w, (i + 1) * w];
       const hi = Math.max(g(a + 0.02), g(c - 0.02), g((a + c) / 2)) + 0.3;
       if (!free((a + c) / 2, hi + 0.1)) continue;
-      if (u_.passage && side === 'back' && Math.abs((a + c) / 2 - (W - doorU)) < 1.3 + w / 2) continue;
+      if (u_.passage && side === 'back' && Math.abs((a + c) / 2 - (backX - doorU)) < 1.3 + w / 2) continue;
       b.box('stone', [a, c], [deep, hi], [0, 0.08], 0xada28c);
       b.box('trim', [a, c], [hi, hi + 0.06], [0, 0.11], 0xc2b79f);
     }
@@ -372,6 +396,13 @@ function urbanWalls(b: Builder, p: Placed, site: Site, st: Style, levels: readon
   };
 
   const terrace = s.roof === 'terasa';
+  if (tp && mitre) {
+    b.at(W, 0, 0, Math.atan2(D, tp.right - W), () => face('east', lenE, side(lenE, u_.hip.east), (u) => u, u_.street.east, [mitre.fr, mitre.bl, lenE]));
+    b.at(tp.left, 0, -D, Math.atan2(-D, -tp.left), () => face('west', lenW, side(lenW, u_.hip.west), (u) => lenW - u, u_.street.west, [mitre.br, mitre.fl, lenW]));
+    const lenB = tp.right - tp.left;
+    b.at(tp.right, 0, -D, Math.PI, () => face('back', lenB, [[0, deep], [lenB, deep], [lenB, eave], [0, eave]], (u) => tp.right - u, false, [mitre.bl, mitre.br, lenB]));
+    return;
+  }
   b.at(W, 0, 0, Math.PI / 2, () => {
     face('east', D, terrace || u_.hip.east ? flat : gable, (u) => u, u_.street.east);
     if (site.mural && site.east)
@@ -438,9 +469,9 @@ function mouldings(b: Builder, s: HouseSpec, floorY: number, eave: number): void
 }
 
 /** Sokl: vodorovná hlava, pata pod terénem. Vysoký konec dostane sklepní okno. */
-function plinth(b: Builder, W: number, floorY: number, deep: number, ground: (u: number) => number): void {
-  b.box('stone', [0, W], [deep, floorY - 0.07], [-WALL, 0.08], 0xada28c);
-  b.box('trim', [0, W], [floorY - 0.07, floorY + 0.012], [-WALL, 0.12], 0xc2b79f);
+function plinth(b: Builder, W: number, floorY: number, deep: number, ground: (u: number) => number, back = -WALL): void {
+  b.box('stone', [0, W], [deep, floorY - 0.07], [back, 0.08], 0xada28c);
+  b.box('trim', [0, W], [floorY - 0.07, floorY + 0.012], [back, 0.12], 0xc2b79f);
   for (const u of [0.95, W - 0.95]) {
     if (floorY - ground(u) < 0.72) continue;
     const y = floorY - 0.5;

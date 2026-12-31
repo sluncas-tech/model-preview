@@ -105,6 +105,18 @@ export class Builder {
     }
   }
 
+  tri(kind: Surface, a: THREE.Vector3, b: THREE.Vector3, c: THREE.Vector3, tint: Tint): void {
+    const k = this.bucket(kind);
+    const col = new THREE.Color(tint);
+    const [A, B, C] = [a, b, c].map((q) => q.clone().applyMatrix4(this.m)) as [THREE.Vector3, THREE.Vector3, THREE.Vector3];
+    const n = B.clone().sub(A).cross(C.clone().sub(A)).normalize();
+    for (const q of [A, B, C]) {
+      k.pos.push(q.x, q.y, q.z);
+      k.nor.push(n.x, n.y, n.z);
+      k.col.push(col.r, col.g, col.b);
+    }
+  }
+
   /** Kvádr zadaný rozsahy [od, do] v osách X, Y, Z. */
   box(kind: Surface, x: P2, y: P2, z: P2, tint: Tint): void {
     const g = new THREE.BoxGeometry(x[1] - x[0], y[1] - y[0], z[1] - z[0]);
@@ -128,11 +140,21 @@ export class Builder {
       new THREE.Vector3(1, 1, 1)));
   }
   /** Vytažení obrysu v rovině XY podél +Z od z0 o hloubku depth. */
-  extrude(kind: Surface, outline: readonly P2[], holes: readonly (readonly P2[])[], z0: number, depth: number, tint: Tint): void {
+  extrude(kind: Surface, outline: readonly P2[], holes: readonly (readonly P2[])[], z0: number, depth: number, tint: Tint, miter?: readonly [number, number, number]): void {
     const s = new THREE.Shape(outline.map((p) => new THREE.Vector2(p[0], p[1])));
     for (const h of holes) s.holes.push(new THREE.Path(h.map((p) => new THREE.Vector2(p[0], p[1]))));
     const g = new THREE.ExtrudeGeometry(s, { depth, bevelEnabled: false });
     g.translate(0, 0, z0);
+    if (miter) {
+      // Zkosení konců zdi v rubu, aby se na nepravoúhlém rohu sešly v ose úhlu.
+      const p = g.attributes.position!;
+      for (let i = 0; i < p.count; i++) {
+        if (p.getZ(i) > z0 + depth / 2) continue;
+        if (p.getX(i) < 1e-4) p.setX(i, miter[0]);
+        else if (p.getX(i) > miter[2] - 1e-4) p.setX(i, miter[2] - miter[1]);
+      }
+      g.computeVertexNormals();
+    }
     this.geo(kind, g, tint);
   }
   /** Hranol s obrysem v rovině (Z, Y), vytažený od x0 do x1. */

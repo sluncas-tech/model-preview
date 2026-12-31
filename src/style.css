@@ -4,13 +4,13 @@ body { margin: 0; height: 100vh; overflow: hidden; color: var(--ink); background
 body.night { color-scheme: dark; --ink: #e9dfcb; --paper: #1c2230e6; --line: #46506a; --accent: #d99a55; background: linear-gradient(#0d1322, #1a2136 70%, #232840); }
 canvas { display: block; width: 100vw; height: 100vh; touch-action: none; cursor: grab; }
 canvas:active { cursor: grabbing; }
-#panel { position: fixed; top: 14px; left: 14px; width: 268px; max-height: calc(100vh - 28px); overflow: auto; padding: 14px 16px; background: var(--paper); border: 1px solid var(--line); border-radius: 6px; }
+#panel { position: fixed; top: 14px; left: 14px; width: 292px; max-height: calc(100vh - 28px); overflow: auto; padding: 14px 16px; background: var(--paper); border: 1px solid var(--line); border-radius: 6px; }
 h1 { margin: 0 0 10px; font: 600 18px/1.25 Georgia, serif; }
 .row { display: flex; gap: 6px; margin-bottom: 8px; }
 button, input { font: inherit; color: inherit; border: 1px solid var(--line); border-radius: 4px; padding: 5px 9px; background: transparent; min-width: 0; }
 button { flex: 1; cursor: pointer; }
 button:hover { border-color: var(--accent); color: var(--accent); }
-#ctvrt[aria-pressed=true], #ulice[aria-pressed=true], #matA[aria-pressed=true], #matB[aria-pressed=true], #matC[aria-pressed=true] { background: var(--accent); border-color: var(--accent); color: #fff6e6; }
+#nepravidelna[aria-pressed=true], #matD[aria-pressed=true], #ctvrt[aria-pressed=true], #ulice[aria-pressed=true], #matA[aria-pressed=true], #matB[aria-pressed=true], #matC[aria-pressed=true] { background: var(--accent); border-color: var(--accent); color: #fff6e6; }
 :focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
 input { width: 100%; }
 label { display: block; margin-bottom: 3px; font-size: 12px; }
@@ -26,3 +26,8 @@ pre { margin: 6px 0; font: 11px/1.45 Consolas, ui-monospace, monospace; overflow
 .check input { width: auto; }
 button:disabled { opacity: .45; cursor: default; }
 details + details { margin-top: 8px; }
+button { padding: 5px 6px; }
+input[type=range] { padding: 0; }
+#paveBox { margin-bottom: 8px; }
+#paveBox output { float: right; }
+.grid { display: grid; grid-template-columns: 1fr 1fr; }

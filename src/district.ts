@@ -1,11 +1,13 @@
 import * as THREE from 'three';
 import { Builder, type P2 } from './builder';
-import { GREENS, awning, flowerBox, foliage, pot, sign } from './facade';
+import { GREENS, flowerBox, foliage, pot, sign } from './facade';
+import { Axis, Network } from './network';
 import { Ground, Profile, type Rect, type Region } from './ground';
 import { WALLS, buildHouse, rollSpec, type Entry, type HouseSpec, type Kind, type Lights, type Placed, type Side, type Site } from './house';
 import { buildChurch, type ChurchSpec } from './church';
 import type { Rng } from './rng';
 import { laundry } from './roof';
+import { fountain, stall } from './square';
 import { barrel, bench, carBody, cypress, lamp, olive } from './street';
 import { range } from './terrain';
 
@@ -30,7 +32,9 @@ interface Lot {
 }
 
 export interface District {
-  row: Placed[]; lots: Lot[]; ground: Ground; entries: { probes: P2[]; y: number; floor: number; label: string }[];
+  /** Osy ulic pro pokládku kamenů. */
+  net: Network;
+  row: Placed[]; lots: Lot[]; ground: Ground; entries: { probes: (readonly [number, number])[]; y: number; floor: number; label: string }[];
   crossings: { name: string; heights: number[] }[]; slopes: Record<string, number>; centre: THREE.Vector3; shadowRadius: number;
 }
 
@@ -206,6 +210,11 @@ export function buildDistrict(b: Builder, rng: Rng, lights: Lights): District {
     };
     put('vozovka', q.along === 'x' ? q.x : e, q.along === 'x' ? e : [q.z[0], q.z[1]], 'road', 0x8d867a, h);
   }
+
+  // Pokládka kamenů: Via Bassa prochází, Via Alta je samostatná, Salita u obou končí.
+  const line = (name: string, x0: number, z0: number, x1: number, z1: number, road: number) => new Axis(name, [{ x: x0, z: z0 }, { x: (x0 + x1) / 2, z: (z0 + z1) / 2 }, { x: x1, z: z1 }], road / 2, 2);
+  const zB = bN + bassa.n + bassa.road / 2, zA = aN + alta.n + alta.road / 2, xS = (sx0 + sx1) / 2;
+  const net = new Network([line('Via Bassa', B.x0 - 5, zB, B.x1 + 5, zB, bassa.road), line('Via Alta', B.x0 - 5, zA, B.x1 + 5, zA, alta.road), line('Salita', xS, B.z1 + 5, xS, zA, sal.road)], [], 0);
 
   // Stupňovitá ulička: hrany stupňů leží na niveletě
   const laneLow = G(ex1, bN) + SIDEWALK, laneTop = G(ex1, aS) + SIDEWALK;
@@ -396,7 +405,7 @@ export function buildDistrict(b: Builder, rng: Rng, lights: Lights): District {
   const crossing = (name: string, z: P2) => ({ name, heights: [[sx0, z[0]], [sx1, z[0]], [sx0, z[1]], [sx1, z[1]], [(sx0 + sx1) / 2, (z[0] + z[1]) / 2]].map(([a, c]) => G(a!, c!)) });
   const maxSlope = (f: (t: number) => number, a: number, c: number) => { let m = 0; for (let t = a; t < c; t += 0.25) m = Math.max(m, Math.abs(f(t + 0.25) - f(t)) / 0.25); return m; };
   return {
-    row: lots.map((l) => l.placed!), lots, ground: g, entries,
+    net, row: lots.map((l) => l.placed!), lots, ground: g, entries,
     crossings: [crossing('Via Bassa × Salita', [bN, bS]), crossing('Via Alta × Salita', [aN, aS])],
     slopes: {
       'Salita': maxSlope((z) => G(sx0, z), aS, bN), 'Via Bassa': maxSlope((q) => L.at(q), B.x0, B.x1), 'Via Alta': maxSlope((q) => U.at(q), B.x0, B.x1),
@@ -435,9 +444,9 @@ export function buildDistrict(b: Builder, rng: Rng, lights: Lights): District {
 
     // Kašna na náměstí nebo na dolním předprostoru
     const fx = f.chance(0.5) ? stairC : px0 + plazaW * 0.55;
-    fountain(fx, aS + plazaD * 0.42);
+    fountain(b, fx, Y(fx, aS + plazaD * 0.42), aS + plazaD * 0.42);
     const stalls: P2[] = [[sx0 - 4.3, aS + 3.0], [sx0 - 4.3, aS + 7.0]];
-    for (const [qx, qz] of stalls) if (Math.abs(qx - fx) > 3.6) stall(qx, qz);
+    for (const [qx, qz] of stalls) if (Math.abs(qx - fx) > 3.6) stall(b, qx, Y(qx, qz), qz, 0, f);
     for (const q of [st[0] - 1.6, st[1] + 1.6]) if (q > px0 + 3.6 && q < sx0 - 1.5) seat(q, pz1 - 1.1);
     seat(px0 + plazaW * 0.3, fz + 1.2);
     for (const q of [st[0] - 0.15, st[1] + 0.15]) {
@@ -528,42 +537,6 @@ export function buildDistrict(b: Builder, rng: Rng, lights: Lights): District {
     function tree(px: number, pz: number, h: number, tints: readonly number[]): void {
       b.rod('timber', [px, Y(px, pz) - 0.1, pz], [px, Y(px, pz) + h * 0.5, pz], 0.12, 0.08, 0x6f5a42, 7);
       foliage(b, [px, Y(px, pz) + h * 0.7, pz], [h * 0.34, h * 0.3, h * 0.34], 420, 0.11, tints, f);
-    }
-    function fountain(px: number, pz: number): void {
-      const y = Y(px, pz);
-      b.rod('slab', [px, y - 0.1, pz], [px, y + 0.14, pz], 2.35, 2.35, 0xbfb49d, 8);
-      const ring = (ro: number, ri: number): [P2[], P2[]] => {
-        const c = (q: number) => Array.from({ length: 8 }, (_, i): P2 => [Math.cos(((i + 0.5) / 8) * Math.PI * 2) * q, Math.sin(((i + 0.5) / 8) * Math.PI * 2) * q]);
-        return [c(ro), c(ri)];
-      };
-      const [o, i] = ring(1.8, 1.5);
-      const basin = (pts: P2[], hole: P2[], h: number, y0: number, tint: number) => {
-        const s = new THREE.Shape(pts.map((q) => new THREE.Vector2(...q)));
-        s.holes.push(new THREE.Path(hole.map((q) => new THREE.Vector2(...q))));
-        const e = new THREE.ExtrudeGeometry(s, { depth: h, bevelEnabled: false });
-        e.rotateX(-Math.PI / 2);
-        e.translate(px, y0, pz);
-        b.geo('trim', e, tint);
-      };
-      basin(o, i, 0.62, y + 0.1, 0xcabfa8);
-      const [o2] = ring(1.92, 1.5);
-      basin(o2, i, 0.1, y + 0.7, 0xd6ccb6);
-      b.rod('glass', [px, y + 0.14, pz], [px, y + 0.6, pz], 1.55, 1.55, 0x5d8a8c, 8);
-      b.rod('trim', [px, y + 0.1, pz], [px, y + 1.7, pz], 0.26, 0.17, 0xcabfa8, 10);
-      b.rod('trim', [px, y + 1.5, pz], [px, y + 1.75, pz], 0.2, 0.72, 0xd6ccb6, 16);
-      b.rod('glass', [px, y + 1.75, pz], [px, y + 1.76, pz], 0.62, 0.62, 0x6f9a9a, 16);
-      b.rod('trim', [px, y + 1.7, pz], [px, y + 2.35, pz], 0.13, 0.07, 0xcabfa8, 8);
-    }
-    function stall(px: number, pz: number): void {
-      const y = Y(px, pz);
-      const c = f.pick([0x8a3d33, 0x40604f, 0x415767]);
-      b.at(px, y, pz, 0, () => {
-        for (const sx of [0, 2.4]) for (const [sz, h] of [[0, 2.35], [1.35, 1.8]] as const) b.box('timber', [sx - 0.03, sx + 0.03], [0, h], [sz - 0.03, sz + 0.03], 0x6b4d36);
-        awning(b, [-0.12, 2.52], 2.4, c, 1.45);
-        b.box('wood', [0.05, 2.35], [0.78, 0.84], [0.25, 1.25], 0x9a7650);
-        b.quad('cloth', new THREE.Vector3(0.05, 0.12, 1.25), new THREE.Vector3(2.35, 0.12, 1.25), new THREE.Vector3(2.35, 0.8, 1.25), new THREE.Vector3(0.05, 0.8, 1.25), 0xd9cdb2);
-        for (let i = 0; i < 4; i++) foliage(b, [0.36 + i * 0.56, 0.92, 0.75], [0.24, 0.1, 0.36], 80, 0.06, [f.pick([0xc8452e, 0xd98a2b, 0x7f9a3f, 0xd9b23c, 0x7a3550])], f);
-      });
     }
   }
 }

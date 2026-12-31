@@ -33,8 +33,9 @@ export function outline(o: Opening, grow = 0, bottom = 0): P2[] {
 }
 
 /** Zeď se skutečnými otvory; ostění vzniká vytažením do tloušťky zdi. */
-export function wall(b: Builder, shape: readonly P2[], ops: readonly Opening[], tint: Tint): void {
-  b.extrude('plaster', shape, ops.map((o) => outline(o)), -WALL, WALL, tint);
+/** miter: zkosení rubu na levém a pravém konci a délka zdi. */
+export function wall(b: Builder, shape: readonly P2[], ops: readonly Opening[], tint: Tint, miter?: readonly [number, number, number]): void {
+  b.extrude('plaster', shape, ops.map((o) => outline(o)), -WALL, WALL, tint, miter);
 }
 
 export function surround(b: Builder, o: Opening, width: number, tint: Tint, depth = 0.05): void {

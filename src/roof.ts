@@ -3,7 +3,8 @@ import { Builder, shade, type P2 } from './builder';
 import { pot, foliage, GREENS } from './facade';
 import type { Rng } from './rng';
 
-export interface RoofSpec { width: number; depth: number; eave: number; pitch: number; tone: number; overWest: number; overEast: number; }
+/** taper: posun levého a pravého zadního rohu oproti obdélníku (lichoběžníkový půdorys). */
+export interface RoofSpec { taper?: { left: number; right: number }; width: number; depth: number; eave: number; pitch: number; tone: number; overWest: number; overEast: number; }
 
 const TILES = [0xa9705a, 0x9c6550, 0xb58168, 0x8f5f4e, 0xad7f69, 0xb99078] as const;
 /** Profil jedné tašky (prejz): žlábek a krycí oblouk. */
@@ -88,13 +89,16 @@ export function hipRoof(b: Builder, r: RoofSpec, hip: { west: boolean; east: boo
   const top = eave + half * p;
   const low = eave - ov * p;
   // Valba smí být strmější než hlavní sklon, přesah se zkrátí, aby okapy lícovaly.
-  const run = Math.min(half, W * (hip.west && hip.east ? 0.42 : 0.7));
+  const tl = r.taper?.left ?? 0, tr = r.taper?.right ?? 0;
+  const X0 = (z: number) => (tl ? (tl * -z) / D : 0), X1 = (z: number) => (tr ? W + (tr * -z) / D : W);
+  const wm = r.taper ? X1(-half) - X0(-half) : W;
+  const run = Math.min(half, wm * (hip.west && hip.east ? 0.42 : 0.7));
   const oh = (ov * run) / half;
-  const xw = hip.west ? -oh : -r.overWest;
-  const xe = hip.east ? W + oh : W + r.overEast;
-  const rw = hip.west ? run : xw;
-  const re = hip.east ? W - run : xe;
-  const A: P3 = [xw, low, ov], B: P3 = [xe, low, ov], C: P3 = [xe, low, -D - ov], E: P3 = [xw, low, -D - ov];
+  const xw = (z: number) => X0(z) + (hip.west ? -oh : -r.overWest);
+  const xe = (z: number) => X1(z) + (hip.east ? oh : r.overEast);
+  const rw = hip.west ? X0(-half) + run : xw(-half);
+  const re = hip.east ? X1(-half) - run : xe(-half);
+  const A: P3 = [xw(ov), low, ov], B: P3 = [xe(ov), low, ov], C: P3 = [xe(-D - ov), low, -D - ov], E: P3 = [xw(-D - ov), low, -D - ov];
   const F: P3 = [rw, top, -half], G: P3 = [re, top, -half];
   const slopes: [P3, P3, P3, P3][] = [[A, B, G, F], [C, E, F, G]];
   if (hip.east) slopes.push([B, C, G, G]);
@@ -136,9 +140,15 @@ export function hipRoof(b: Builder, r: RoofSpec, hip: { west: boolean; east: boo
     }
   };
   rafters(W, (u) => [u, 0], 0, ov, p);
-  if (hip.east) rafters(D, (u) => [W, -u], Math.PI / 2, oh, (half * p) / run);
-  if (hip.west) rafters(D, (u) => [0, -D + u], -Math.PI / 2, oh, (half * p) / run);
-  const cx = (Math.max(rw, 0.8) + Math.min(re, W - 0.8)) / 2 + rng.range(-0.6, 0.6);
+  if (r.taper) {
+    const le = Math.hypot(D, tr), lw = Math.hypot(D, tl);
+    if (hip.east) rafters(le, (u) => [W + (tr * u) / le, (-D * u) / le], Math.atan2(D, tr), oh, (half * p) / run);
+    if (hip.west) rafters(lw, (u) => [tl - (tl * u) / lw, -D + (D * u) / lw], Math.atan2(-D, -tl), oh, (half * p) / run);
+  } else {
+    if (hip.east) rafters(D, (u) => [W, -u], Math.PI / 2, oh, (half * p) / run);
+    if (hip.west) rafters(D, (u) => [0, -D + u], -Math.PI / 2, oh, (half * p) / run);
+  }
+  const cx = (Math.max(rw, X0(-half) + 0.8) + Math.min(re, X1(-half) - 0.8)) / 2 + rng.range(-0.6, 0.6);
   chimney(b, cx, -half + rng.pick([-1, 1]) * 0.8, top - 1.1 * p, top + rng.range(0.5, 0.9));
 }
 
@@ -159,13 +169,14 @@ function tileSlope(b: Builder, a: THREE.Vector3, c: THREE.Vector3, d: THREE.Vect
     const t1 = Math.min(1, (j + 1.12) / rows);
     const [l0, l1] = [ul * t0, ul * t1];
     const [r0, r1] = [len + (ur - len) * t0, len + (ur - len) * t1];
-    for (let i = 0; i < cols; i++) {
-      if ((i + 1) * cw <= l0 || i * cw >= r0) continue;
+    // Střecha rozšiřující se k hřebeni potřebuje sloupce i mimo délku okapu.
+    for (let i = Math.min(0, Math.floor(Math.min(ul, l1) / cw + 1e-6)); i < Math.max(cols, Math.ceil(Math.max(ur, r1) / cw - 1e-6)); i++) {
+      if ((i + 1) * cw <= Math.min(l0, l1) || i * cw >= Math.max(r0, r1)) continue;
       const tint = shade(rng.pick(TILES), tone * rng.range(0.82, 1.12));
       for (let k = 0; k + 1 < PROFILE.length; k++) {
         const ua = (i + PROFILE[k]![0] / 0.24) * cw;
         const uc = (i + PROFILE[k + 1]![0] / 0.24) * cw;
-        if (uc <= l0 || ua >= r0) continue;
+        if (uc <= Math.min(l0, l1) || ua >= Math.max(r0, r1)) continue;
         const ha = PROFILE[k]![1];
         const hc = PROFILE[k + 1]![1];
         const cl = (u: number, lo: number, hi: number) => Math.min(Math.max(u, lo), hi);

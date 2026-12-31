@@ -9,9 +9,13 @@
     "preview": "vite preview"
   },
   "dependencies": {
+    "@kninnug/constrainautor": "^4.1.0",
+    "clipper-lib": "^6.4.2",
+    "delaunator": "^5.1.0",
     "three": "^0.188.0"
   },
   "devDependencies": {
+    "@types/clipper-lib": "^6.4.0",
     "@types/three": "^0.188.0",
     "typescript": "^7.1.2",
     "vite": "^8.4.6"
