@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import './style.css';
-import { buildStreet, describe, type StreetModel } from './scene';
+import { buildScene, describe, type SceneId, type StreetModel } from './scene';
 import { View } from './view';
 
 const $ = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
@@ -22,13 +22,12 @@ sun.shadow.mapSize.set(4096, 4096);
 sun.shadow.bias = -0.0004;
 sun.shadow.normalBias = 0.035;
 scene.add(sky, sun, sun.target);
-// Počet světel je stálý (5 fasádních + 3 stožárová), ve dne mají nulovou intenzitu.
-const lamps = Array.from({ length: 8 }, () => new THREE.PointLight(0xffb066, 0, 15, 1.8));
-scene.add(...lamps);
+let lamps: THREE.PointLight[] = [];
 
 let model: StreetModel | null = null;
 let night = params.get('noc') === '1';
 let seed = params.get('seed') || DEFAULT_SEED;
+let sceneId: SceneId = params.get('scena') === 'ulice' ? 'ulice' : 'ctvrt';
 let queued = false;
 
 function draw(): void {
@@ -56,12 +55,13 @@ function applyLight(): void {
     sun.color.set(0xffe3b8); sun.intensity = 3.9;
     renderer.toneMappingExposure = 0.92;
   }
-  lamps.forEach((l) => (l.intensity = night ? 28 : 0));
+  // Ve dne se světla vypnou úplně, aby je shader nepočítal.
+  lamps.forEach((l) => (l.visible = night));
   draw();
 }
 
 function syncUrl(): void {
-  const q = new URLSearchParams({ seed });
+  const q = new URLSearchParams({ scena: sceneId, seed });
   if (night) q.set('noc', '1');
   history.replaceState(null, '', `?${q}`);
 }
@@ -72,17 +72,30 @@ function rebuild(next: string): void {
     scene.remove(model.group);
     model.dispose();
   }
-  model = buildStreet(seed);
+  model = buildScene(sceneId, seed);
   scene.add(model.group);
-  model.lampPositions.forEach((p, i) => lamps[i]?.position.copy(p));
+  scene.remove(...lamps);
+  lamps = model.lampPositions.map((p) => {
+    const l = new THREE.PointLight(0xffb066, 28, 15, 1.8);
+    l.position.copy(p);
+    return l;
+  });
+  scene.add(...lamps);
 
-  const t = model.terrain;
-  const mid = new THREE.Vector3((t.rowX0 + t.rowX1) / 2, t.street(0) + 3.2, 0);
+  const mid = model.centre;
   view.setHome(mid);
   sun.target.position.copy(mid);
   sun.position.copy(mid).add(new THREE.Vector3(-34, 62, 48));
   const c = sun.shadow.camera;
-  Object.assign(c, { left: -46, right: 46, top: 40, bottom: -40, near: 10, far: 170 });
+  const R = model.shadowRadius;
+  Object.assign(c, { left: -R, right: R, top: R * 0.87, bottom: -R * 0.87, near: 86 - 1.7 * R, far: 86 + 1.8 * R });
+  // Větší scéna dostane jemnější mapu stínů, pokud ji karta umí.
+  const size = sceneId === 'ctvrt' ? Math.min(8192, renderer.capabilities.maxTextureSize) : 4096;
+  if (sun.shadow.mapSize.x !== size) {
+    sun.shadow.mapSize.set(size, size);
+    sun.shadow.map?.dispose();
+    sun.shadow.map = null;
+  }
   c.updateProjectionMatrix();
 
   $<HTMLInputElement>('seed').value = seed;
@@ -93,7 +106,9 @@ function rebuild(next: string): void {
     li.append(strong, document.createElement('br'), info);
     return li;
   }));
-  $('stats').textContent = `otisk ${model.fingerprint} · ${Math.round(model.triangles / 1000)} tis. trojúhelníků`;
+  $('stats').textContent = `otisk ${model.fingerprint} · ${Math.round(model.triangles / 1000)} tis. trojúhelníků · geometrie ${(model.buildMs / 1000).toFixed(1).replace('.', ',')} s`;
+  for (const id of ['ctvrt', 'ulice'] as const) $(id).setAttribute('aria-pressed', String(id === sceneId));
+  $('housesTitle').textContent = `Domy (${model.row.length}${sceneId === 'ctvrt' ? ' a kostel' : ' od západu k východu'})`;
   syncUrl();
   applyLight();
 }
@@ -107,6 +122,8 @@ $('fixed').onclick = fixed;
 $('fit').onclick = fit;
 $('night').onclick = toggleNight;
 $('random').onclick = random;
+for (const id of ['ctvrt', 'ulice'] as const)
+  $(id).onclick = () => { if (sceneId !== id) { sceneId = id; rebuild(seed); fixed(); } };
 $<HTMLFormElement>('seedForm').onsubmit = (e) => {
   e.preventDefault();
   rebuild($<HTMLInputElement>('seed').value);

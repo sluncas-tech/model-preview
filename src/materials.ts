@@ -5,7 +5,7 @@ import * as THREE from 'three';
  * Nepotřebují UV ani bitmapy a na styku dvou dílů nevzniká šev v textuře.
  */
 export type Surface =
-  | 'plaster' | 'stone' | 'trim' | 'slab' | 'cobble' | 'grass' | 'earth' | 'tile' | 'wood' | 'timber' | 'louver'
+  | 'plaster' | 'stone' | 'trim' | 'slab' | 'cobble' | 'road' | 'grass' | 'earth' | 'tile' | 'wood' | 'timber' | 'louver'
   | 'paint' | 'iron' | 'glass' | 'lit' | 'pane' | 'bulb' | 'shop' | 'leaf' | 'cloth';
 
 const NOISE = /* glsl */ `
@@ -39,6 +39,10 @@ const BODY: Partial<Record<Surface, string>> = {
     vec2 p=vW.xz; p.y+=.16*sin(p.x*2.2); vec2 b=bond(p,vec2(.21,.17),.008);
     c*=(.68+.55*b.x)*(.72+.5*fbm(vW*.45)); c*=mix(.5,1.,b.y);
     float edge=smoothstep(.55,0.,min(vW.z-3.,8.6-vW.z)); c*=1.-.28*edge;`,
+  // Dlažba bez vazby na konkrétní ulici, použitelná v libovolném směru
+  road: /* glsl */ `
+    vec2 p=vW.xz; p.y+=.16*sin(p.x*2.2); vec2 b=bond(p,vec2(.21,.17),.008);
+    c*=(.68+.55*b.x)*(.72+.5*fbm(vW*.45)); c*=mix(.5,1.,b.y);`,
   grass: /* glsl */ `
     float a=fbm(vW*.35), b=n3(vW*7.);
     c=mix(c,vec3(.52,.45,.24),smoothstep(.42,.68,a)*.75); c*=.7+.5*b; c*=.85+.3*n3(vW*19.);`,
@@ -53,7 +57,7 @@ const BODY: Partial<Record<Surface, string>> = {
 
 const BASE: Record<Surface, THREE.MeshStandardMaterialParameters> = {
   plaster: { roughness: 0.95 }, stone: { roughness: 0.95 }, trim: { roughness: 0.9 }, slab: { roughness: 0.9 },
-  cobble: { roughness: 0.82 }, grass: { roughness: 1 }, earth: { roughness: 1 }, tile: { roughness: 0.85, side: THREE.DoubleSide },
+  cobble: { roughness: 0.82 }, road: { roughness: 0.82 }, grass: { roughness: 1 }, earth: { roughness: 1 }, tile: { roughness: 0.85, side: THREE.DoubleSide },
   wood: { roughness: 0.75 }, timber: { roughness: 0.85 }, louver: { roughness: 0.8 }, paint: { roughness: 0.6 }, iron: { roughness: 0.55, metalness: 0.35 },
   glass: { roughness: 0.18, metalness: 0.1 }, lit: { roughness: 0.18, metalness: 0.1 },
   pane: { roughness: 0.05, transparent: true, opacity: 0.2, depthWrite: false },

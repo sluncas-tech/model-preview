@@ -4,6 +4,10 @@ import { Materials, type Surface } from './materials';
 export type P2 = readonly [number, number];
 export type Tint = number | THREE.Color;
 
+const SCRATCH = new THREE.Color();
+const Q = new Array<number>(12).fill(0);
+const ORDER = [0, 3, 6, 0, 6, 9] as const;
+
 interface Bucket { mat: THREE.Material; pos: number[]; nor: number[]; col: number[]; }
 
 /**
@@ -70,14 +74,33 @@ export class Builder {
   /** Čtyřúhelník proti směru hodinových ručiček při pohledu z líce. */
   quad(kind: Surface, a: THREE.Vector3, b: THREE.Vector3, c: THREE.Vector3, d: THREE.Vector3, tint: Tint, normal?: THREE.Vector3): void {
     const k = this.bucket(kind);
-    const col = new THREE.Color(tint);
-    const [A, B, C, D] = [a, b, c, d].map((q) => q.clone().applyMatrix4(this.m)) as [THREE.Vector3, THREE.Vector3, THREE.Vector3, THREE.Vector3];
-    const n = normal
-      ? normal.clone().transformDirection(this.m)
-      : new THREE.Vector3().subVectors(C, A).cross(new THREE.Vector3().subVectors(D, B)).normalize();
-    for (const q of [A, B, C, A, C, D]) {
-      k.pos.push(q.x, q.y, q.z);
-      k.nor.push(n.x, n.y, n.z);
+    const col = typeof tint === 'number' ? SCRATCH.setHex(tint) : tint;
+    const e = this.m.elements;
+    // Bez dočasných objektů: čtyřúhelníků jsou statisíce.
+    const p = [a, b, c, d];
+    for (let i = 0; i < 4; i++) {
+      const { x, y, z } = p[i]!;
+      Q[i * 3] = e[0]! * x + e[4]! * y + e[8]! * z + e[12]!;
+      Q[i * 3 + 1] = e[1]! * x + e[5]! * y + e[9]! * z + e[13]!;
+      Q[i * 3 + 2] = e[2]! * x + e[6]! * y + e[10]! * z + e[14]!;
+    }
+    let nx: number, ny: number, nz: number;
+    if (normal) {
+      const { x, y, z } = normal;
+      nx = e[0]! * x + e[4]! * y + e[8]! * z;
+      ny = e[1]! * x + e[5]! * y + e[9]! * z;
+      nz = e[2]! * x + e[6]! * y + e[10]! * z;
+    } else {
+      const ax = Q[6]! - Q[0]!, ay = Q[7]! - Q[1]!, az = Q[8]! - Q[2]!;
+      const bx = Q[9]! - Q[3]!, by = Q[10]! - Q[4]!, bz = Q[11]! - Q[5]!;
+      nx = ay * bz - az * by;
+      ny = az * bx - ax * bz;
+      nz = ax * by - ay * bx;
+    }
+    const l = 1 / (Math.sqrt(nx * nx + ny * ny + nz * nz) || 1);
+    for (const i of ORDER) {
+      k.pos.push(Q[i]!, Q[i + 1]!, Q[i + 2]!);
+      k.nor.push(nx * l, ny * l, nz * l);
       k.col.push(col.r, col.g, col.b);
     }
   }

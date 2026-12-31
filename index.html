@@ -3,16 +3,20 @@
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
-    <title>Ulice ve svahu – procedurální náhled</title>
+    <title>Město ve svahu – procedurální náhled</title>
     <link rel="icon" href="data:," />
   </head>
   <body>
-    <canvas id="scene" aria-label="Trojrozměrný model ulice"></canvas>
+    <canvas id="scene" aria-label="Trojrozměrný model města"></canvas>
     <aside id="panel">
-      <h1>Ulice ve svahu</h1>
+      <h1>Město ve svahu</h1>
+      <div class="row" role="group" aria-label="Scéna">
+        <button id="ctvrt" aria-pressed="true">Čtvrť (02)</button>
+        <button id="ulice" aria-pressed="false">Ulice (01)</button>
+      </div>
       <div class="row">
         <button id="fixed" title="Klávesa R">Pevný pohled</button>
-        <button id="fit" title="Klávesa C">Celá ulice</button>
+        <button id="fit" title="Klávesa C">Celý model</button>
         <button id="night" title="Klávesa N" aria-pressed="false">Noc</button>
       </div>
       <div id="status" role="status"></div>
@@ -25,11 +29,11 @@
         </div>
       </form>
       <details>
-        <summary>Domy od západu k východu</summary>
+        <summary id="housesTitle">Domy</summary>
         <ol id="houses"></ol>
         <p class="small" id="stats"></p>
       </details>
-      <p class="small">Levé tlačítko otáčí, pravé posouvá, kolečko přibližuje. Klávesy: R pevný pohled, C celá ulice, N den a noc, G náhodný seed.</p>
+      <p class="small">Levé tlačítko otáčí, pravé posouvá, kolečko přibližuje. Klávesy: R pevný pohled, C celý model, N den a noc, G náhodný seed.</p>
     </aside>
     <script type="module" src="/src/main.ts"></script>
   </body>

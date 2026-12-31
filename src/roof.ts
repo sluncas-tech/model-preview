@@ -10,7 +10,7 @@ const TILES = [0xa9705a, 0x9c6550, 0xb58168, 0x8f5f4e, 0xad7f69, 0xb99078] as co
 const PROFILE: readonly P2[] = [[0, 0], [0.07, 0], [0.1, 0.05], [0.155, 0.075], [0.21, 0.05], [0.24, 0]];
 
 /** Sedlová střecha s hřebenem podél ulice. Tašky jsou skutečná geometrie. */
-export function gableRoof(b: Builder, r: RoofSpec, rng: Rng): void {
+export function gableRoof(b: Builder, r: RoofSpec, rng: Rng, chimneyCount?: number): void {
   const ov = 0.55;
   const half = r.depth / 2;
   const x: P2 = [-r.overWest, r.width + r.overEast];
@@ -69,11 +69,109 @@ export function gableRoof(b: Builder, r: RoofSpec, rng: Rng): void {
   const gz = ov + 0.1;
   b.rod('iron', [x[0], yAt(ov) + 0.02, gz], [x[1], yAt(ov) + 0.02, gz], 0.07, 0.07, 0x6f7f70, 8);
 
-  const chimneys = rng.int(1, 2);
+  const chimneys = chimneyCount ?? rng.int(1, 2);
   for (let i = 0; i < chimneys; i++) {
     const cx = rng.range(0.9, r.width - 0.9);
     const cz = -half + rng.pick([-1, 1]) * rng.range(0.7, half * 0.5);
     chimney(b, cx, cz, yAt(cz), yAt(-half) + rng.range(0.5, 0.9));
+  }
+}
+
+type P3 = readonly [number, number, number];
+
+/** Střecha s valbou na jednom nebo obou koncích; druhý konec zůstává štítový. */
+export function hipRoof(b: Builder, r: RoofSpec, hip: { west: boolean; east: boolean }, rng: Rng): void {
+  const T = 0.09;
+  const ov = 0.55;
+  const { width: W, depth: D, eave, pitch: p } = r;
+  const half = D / 2;
+  const top = eave + half * p;
+  const low = eave - ov * p;
+  // Valba smí být strmější než hlavní sklon, přesah se zkrátí, aby okapy lícovaly.
+  const run = Math.min(half, W * (hip.west && hip.east ? 0.42 : 0.7));
+  const oh = (ov * run) / half;
+  const xw = hip.west ? -oh : -r.overWest;
+  const xe = hip.east ? W + oh : W + r.overEast;
+  const rw = hip.west ? run : xw;
+  const re = hip.east ? W - run : xe;
+  const A: P3 = [xw, low, ov], B: P3 = [xe, low, ov], C: P3 = [xe, low, -D - ov], E: P3 = [xw, low, -D - ov];
+  const F: P3 = [rw, top, -half], G: P3 = [re, top, -half];
+  const slopes: [P3, P3, P3, P3][] = [[A, B, G, F], [C, E, F, G]];
+  if (hip.east) slopes.push([B, C, G, G]);
+  if (hip.west) slopes.push([E, A, F, F]);
+  const v = (q: P3, dy = 0) => new THREE.Vector3(q[0], q[1] + dy, q[2]);
+  for (const [a, c, d, e] of slopes) {
+    b.quad('wood', v(a, T), v(c, T), v(d, T), v(e, T), 0x6b4a34);
+    b.quad('wood', v(e), v(d), v(c), v(a), 0x6b4a34);
+    b.quad('wood', v(a), v(c), v(c, T), v(a, T), 0x6b4a34);
+    tileSlope(b, v(a, T), v(c, T), v(d, T), v(e, T), r.tone, rng);
+  }
+  for (const [on, a, c, d] of [[!hip.west, E, F, A], [!hip.east, B, G, C]] as const) {
+    if (!on) continue;
+    b.quad('wood', v(a), v(c), v(c, T), v(a, T), 0x6b4a34);
+    b.quad('wood', v(c), v(d), v(d, T), v(c, T), 0x6b4a34);
+  }
+  const caps = (a: P3, c: P3) => {
+    const L = v(a).distanceTo(v(c));
+    const n = Math.max(1, Math.round(L / 0.42));
+    for (let i = 0; i < n; i++) {
+      const s = v(a, T + 0.03).lerp(v(c, T + 0.03), i / n);
+      const t = v(a, T + 0.03).lerp(v(c, T + 0.03), (i + 1) / n);
+      b.rod('tile', s.toArray(), t.toArray(), 0.15, 0.125, shade(rng.pick(TILES), r.tone * rng.range(0.85, 1.1)), 10);
+    }
+  };
+  if (re - rw > 0.05) caps(F, G);
+  if (hip.east) { caps(B, G); caps(C, G); }
+  if (hip.west) { caps(A, F); caps(E, F); }
+  const gutter = (a: P3, c: P3, dx: number, dz: number) =>
+    b.rod('iron', [a[0] + dx, a[1] + 0.02, a[2] + dz], [c[0] + dx, c[1] + 0.02, c[2] + dz], 0.07, 0.07, 0x6f7f70, 8);
+  gutter(A, B, 0, 0.1);
+  if (hip.east) gutter(B, C, 0.1, 0);
+  if (hip.west) gutter(E, A, -0.1, 0);
+  const rafters = (len: number, at: (u: number) => [number, number], rot: number, over: number, slope: number) => {
+    const n = Math.round(len / 0.62);
+    for (let i = 0; i <= n; i++) {
+      const [x, z] = at(0.07 + ((len - 0.14) * i) / n);
+      b.at(x, 0, z, rot, () => b.prismZY('wood', [[0, eave], [over - 0.06, eave - (over - 0.06) * slope], [over - 0.06, eave - (over - 0.06) * slope - 0.09], [0, eave - 0.13]], -0.04, 0.04, 0x5a3d2b));
+    }
+  };
+  rafters(W, (u) => [u, 0], 0, ov, p);
+  if (hip.east) rafters(D, (u) => [W, -u], Math.PI / 2, oh, (half * p) / run);
+  if (hip.west) rafters(D, (u) => [0, -D + u], -Math.PI / 2, oh, (half * p) / run);
+  const cx = (Math.max(rw, 0.8) + Math.min(re, W - 0.8)) / 2 + rng.range(-0.6, 0.6);
+  chimney(b, cx, -half + rng.pick([-1, 1]) * 0.8, top - 1.1 * p, top + rng.range(0.5, 0.9));
+}
+
+/** Tašky na lichoběžníku nebo trojúhelníku; a→c je okap zleva doprava při pohledu zvenku. */
+function tileSlope(b: Builder, a: THREE.Vector3, c: THREE.Vector3, d: THREE.Vector3, e: THREE.Vector3, tone: number, rng: Rng): void {
+  const dir = c.clone().sub(a);
+  const len = dir.length();
+  dir.divideScalar(len);
+  const uAt = (q: THREE.Vector3) => q.clone().sub(a).dot(dir);
+  const [ul, ur] = [uAt(e), uAt(d)];
+  const up = e.clone().sub(a).addScaledVector(dir, -ul);
+  const rows = Math.max(1, Math.round(up.length() / 0.38));
+  const cols = Math.max(1, Math.round(len / 0.24));
+  const cw = len / cols;
+  const P = (u: number, t: number, h: number) => a.clone().addScaledVector(dir, u).addScaledVector(up, t).setY(a.y + up.y * t + h);
+  for (let j = 0; j < rows; j++) {
+    const t0 = j / rows;
+    const t1 = Math.min(1, (j + 1.12) / rows);
+    const [l0, l1] = [ul * t0, ul * t1];
+    const [r0, r1] = [len + (ur - len) * t0, len + (ur - len) * t1];
+    for (let i = 0; i < cols; i++) {
+      if ((i + 1) * cw <= l0 || i * cw >= r0) continue;
+      const tint = shade(rng.pick(TILES), tone * rng.range(0.82, 1.12));
+      for (let k = 0; k + 1 < PROFILE.length; k++) {
+        const ua = (i + PROFILE[k]![0] / 0.24) * cw;
+        const uc = (i + PROFILE[k + 1]![0] / 0.24) * cw;
+        if (uc <= l0 || ua >= r0) continue;
+        const ha = PROFILE[k]![1];
+        const hc = PROFILE[k + 1]![1];
+        const cl = (u: number, lo: number, hi: number) => Math.min(Math.max(u, lo), hi);
+        b.quad('tile', P(cl(ua, l0, r0), t0, 0.045 + ha), P(cl(uc, l0, r0), t0, 0.045 + hc), P(cl(uc, l1, r1), t1, 0.006 + hc), P(cl(ua, l1, r1), t1, 0.006 + ha), tint);
+      }
+    }
   }
 }
 

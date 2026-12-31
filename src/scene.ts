@@ -1,37 +1,54 @@
 import * as THREE from 'three';
 import { Builder } from './builder';
-import { buildHouse, KIND_CZ, placeRow, planRow, type Lights, type Placed } from './house';
+import { buildHouse, KIND_CZ, placeRow, planRow, rowSite, type Lights, type Placed } from './house';
+import { buildDistrict, type District } from './district';
 import { Materials } from './materials';
 import { Rng } from './rng';
 import { buildGround, buildProps } from './street';
 import { Terrain } from './terrain';
 
+export type SceneId = 'ctvrt' | 'ulice';
+
 export interface StreetModel {
+  scene: SceneId;
   group: THREE.Group;
   materials: Materials;
-  terrain: Terrain;
   row: Placed[];
+  centre: THREE.Vector3;
+  shadowRadius: number;
   lampPositions: THREE.Vector3[];
   /** Otisk geometrie; shodný seed musí dát shodný otisk. */
   fingerprint: string;
   triangles: number;
+  buildMs: number;
+  terrain?: Terrain;
+  district?: District;
   dispose(): void;
 }
 
-export function buildStreet(seed: string): StreetModel {
+export function buildScene(scene: SceneId, seed: string): StreetModel {
+  const t0 = performance.now();
   const rng = new Rng(seed);
-  const plan = planRow(rng.fork('domy'));
-  const terrain = new Terrain(rng.fork('teren'), plan.x0, plan.x1);
-  const row = placeRow(plan.specs, terrain);
   const materials = new Materials();
   const b = new Builder(materials);
   const lights: Lights = { warm: [] };
-  const stairX = plan.x0 + (plan.x1 - plan.x0) * rng.fork('schody').range(0.56, 0.8);
+  let part: Pick<StreetModel, 'row' | 'centre' | 'shadowRadius' | 'terrain' | 'district'>;
 
-  buildGround(b, terrain, row, stairX);
-  for (const p of row) buildHouse(b, p, row, terrain, rng, lights);
-  buildProps(b, terrain, row, stairX, rng.fork('vybaveni'), lights);
+  if (scene === 'ulice') {
+    const plan = planRow(rng.fork('domy'));
+    const terrain = new Terrain(rng.fork('teren'), plan.x0, plan.x1);
+    const row = placeRow(plan.specs, terrain);
+    const stairX = plan.x0 + (plan.x1 - plan.x0) * rng.fork('schody').range(0.56, 0.8);
+    buildGround(b, terrain, row, stairX);
+    for (const p of row) buildHouse(b, p, rowSite(b, p, row, terrain), rng, lights);
+    buildProps(b, terrain, row, stairX, rng.fork('vybaveni'), lights);
+    part = { row, terrain, centre: new THREE.Vector3((plan.x0 + plan.x1) / 2, terrain.street(0) + 3.2, 0), shadowRadius: 46 };
+  } else {
+    const district = buildDistrict(b, rng.fork('ctvrt'), lights);
+    part = { row: district.row, district, centre: district.centre, shadowRadius: district.shadowRadius };
+  }
   const group = b.finish();
+  const buildMs = performance.now() - t0;
 
   let triangles = 0;
   let h = 2166136261;
@@ -45,7 +62,7 @@ export function buildStreet(seed: string): StreetModel {
   });
 
   return {
-    group, materials, terrain, row, lampPositions: lights.warm, triangles,
+    scene, group, materials, ...part, lampPositions: lights.warm, triangles, buildMs,
     fingerprint: (h >>> 0).toString(16).padStart(8, '0'),
     dispose() {
       group.traverse((o) => {

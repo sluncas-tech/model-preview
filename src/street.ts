@@ -199,7 +199,7 @@ export function buildProps(b: Builder, t: Terrain, row: readonly Placed[], stair
   sign(b, ['OPERA', '1934'], px + 0.8, t.walk(px + 0.8) + 0.62, 0.62, 0.86, 0.012, { bg: '#cfc7b0', fg: '#2f4652', border: '#2f4652' });
 }
 
-function lamp(b: Builder, x: number, y: number, z: number, lights: Lights): void {
+export function lamp(b: Builder, x: number, y: number, z: number, lights: Lights): void {
   const iron = 0x2b302b;
   b.rod('iron', [x, y - 0.1, z], [x, y + 0.5, z], 0.13, 0.1, iron, 10);
   b.rod('iron', [x, y + 0.5, z], [x, y + 0.6, z], 0.12, 0.07, iron, 10);
@@ -212,21 +212,20 @@ function lamp(b: Builder, x: number, y: number, z: number, lights: Lights): void
   lights.warm.push(b.world(x, y + 3.75, z - 0.35));
 }
 
-function bench(b: Builder, x: number, t: Terrain): void {
-  const z = 0.45;
+export function bench(b: Builder, x: number, t: { walk: (x: number) => number }, z = 0.45): void {
   const y = Math.max(t.walk(x - 0.8), t.walk(x + 0.8)) + 0.4;
   for (const s of [-0.65, 0.65]) b.box('stone', [x + s - 0.09, x + s + 0.09], [t.walk(x + s) - 0.15, y], [z - 0.2, z + 0.2], 0xb7ab94);
   b.box('trim', [x - 0.85, x + 0.85], [y, y + 0.09], [z - 0.24, z + 0.24], 0xcfc5b0);
 }
 
-function barrel(b: Builder, x: number, y: number, z: number): void {
+export function barrel(b: Builder, x: number, y: number, z: number): void {
   const w = 0x7d5434;
   b.rod('wood', [x, y, z], [x, y + 0.42, z], 0.24, 0.31, w, 14);
   b.rod('wood', [x, y + 0.42, z], [x, y + 0.84, z], 0.31, 0.24, w, 14);
   for (const [h, r] of [[0.1, 0.268], [0.3, 0.303], [0.54, 0.303], [0.74, 0.268]] as const) b.rod('iron', [x, y + h - 0.02, z], [x, y + h + 0.02, z], r, r, 0x34302b, 14);
 }
 
-function olive(b: Builder, x: number, y: number, z: number, h: number, rng: Rng): void {
+export function olive(b: Builder, x: number, y: number, z: number, h: number, rng: Rng): void {
   const lean = rng.range(-0.25, 0.25);
   const bark = 0x6f6250;
   b.rod('timber', [x, y - 0.2, z], [x + lean, y + h * 0.42, z], 0.2, 0.13, bark, 7);
@@ -239,7 +238,7 @@ function olive(b: Builder, x: number, y: number, z: number, h: number, rng: Rng)
   }
 }
 
-function cypress(b: Builder, x: number, y: number, z: number, h: number, rng: Rng): void {
+export function cypress(b: Builder, x: number, y: number, z: number, h: number, rng: Rng): void {
   b.rod('timber', [x, y - 0.2, z], [x, y + 0.7, z], 0.14, 0.12, 0x5f4d3a, 7);
   const tints = [0x3b4c30, 0x465a38, 0x33442c, 0x51633d];
   const n = 13;
@@ -265,8 +264,12 @@ function car(b: Builder, t: Terrain, x: number, z: number, colour: number): void
   const wb = 1.15;
   const yA = t.road(x - wb, z);
   const yB = t.road(x + wb, z);
+  b.at(x, (yA + yB) / 2, z, 0, () => carBody(b, colour), Math.atan2(yB - yA, 2 * wb));
+}
+
+export function carBody(b: Builder, colour: number): void {
+  const wb = 1.15;
   const black = 0x1e1c1a;
-  b.at(x, (yA + yB) / 2, z, 0, () => {
     // Lokálně jede vůz k +X; karoserie je řez v rovině XY vytažený do šířky.
     const body = (kind: 'paint' | 'glass', pts: P2[], w: number, tint: number | THREE.Color) => b.extrude(kind, pts, [], -w / 2, w, tint);
     body('paint', [[-1.6, 0.42], [1.72, 0.42], [1.74, 0.92], [0.55, 1.02], [-1.0, 1.02], [-1.5, 0.9], [-1.68, 0.62]], 1.06, colour);
@@ -288,6 +291,5 @@ function car(b: Builder, t: Terrain, x: number, z: number, colour: number): void
       b.rod('iron', [1.55, 0.86, s * 0.42], [1.78, 0.86, s * 0.42], 0.08, 0.12, 0xa9a599, 12);
       b.box('iron', [1.86, 1.9], [0.42, 0.5], [-0.72, 0.72], 0x9b978c);
     }
-  }, Math.atan2(yB - yA, 2 * wb));
 }
 

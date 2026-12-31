@@ -1,12 +1,12 @@
 import type * as THREE from 'three';
 import { Builder, type P2 } from './builder';
 import {
-  WALL, awning, balcony, door, lantern, pot, railing, sign, surround, joinery, wall, windowUnit, foliage, GREENS,
+  WALL, awning, balcony, door, lantern, outline, pot, railing, sign, surround, joinery, wall, windowUnit, foliage, GREENS,
   type Opening, type Style, type WindowOpts,
 } from './facade';
-import { gableRoof, terraceRoof } from './roof';
+import { gableRoof, hipRoof, terraceRoof } from './roof';
 import type { Rng } from './rng';
-import type { Terrain } from './terrain';
+import { range, type Terrain } from './terrain';
 
 export type Kind = 'negozio' | 'trattoria' | 'casa' | 'palazzo' | 'bottega';
 export const KIND_CZ: Record<Kind, string> = {
@@ -39,7 +39,7 @@ export interface HouseSpec {
   ivy: boolean;
 }
 
-const WALLS = [0xcfa96c, 0xbf8a70, 0xddcfb0, 0xb27d5e, 0xcfa793, 0xafab90, 0xd4bb84, 0xd2c8b6] as const;
+export const WALLS = [0xcfa96c, 0xbf8a70, 0xddcfb0, 0xb27d5e, 0xcfa793, 0xafab90, 0xd4bb84, 0xd2c8b6] as const;
 const SHUTTERS = [0x4c6350, 0x5d7466, 0x6a5038, 0x55686f, 0x3f5745, 0x7a6248] as const;
 const ACCENTS = [0x8a3d33, 0x40604f, 0x415767, 0x7a5232] as const;
 const TITLES: Record<Kind, readonly string[]> = {
@@ -57,27 +57,34 @@ export function planRow(rng: Rng): { specs: HouseSpec[]; x0: number; x1: number 
   const specs: HouseSpec[] = [];
   let x = 0;
   kinds.forEach((kind, index) => {
-    const r = rng.fork(`dum-${index}`);
+    const spec = rollSpec(rng.fork(`dum-${index}`), { index, kind, x0: x, wall: walls[index]!, terrace: index === terraceAt });
+    specs.push(spec);
+    x += spec.width;
+  });
+  for (const s of specs) s.x0 -= x / 2;
+  return { specs, x0: -x / 2, x1: x / 2 };
+}
+
+/** Vylosuje parametry jednoho domu. Šířku lze vnutit, když dům vyplňuje danou parcelu. */
+export function rollSpec(r: Rng, o: { index: number; kind: Kind; x0: number; wall: number; terrace: boolean; width?: number }): HouseSpec {
+  const { index, kind } = o;
     const wide = kind === 'palazzo' ? 1.6 : kind === 'trattoria' ? 1.2 : kind === 'bottega' ? -1.1 : 0;
-    const width = Math.round((r.range(7.0, 9.8) + wide) * 10) / 10;
+    const rolled = Math.round((r.range(7.0, 9.8) + wide) * 10) / 10;
+    const width = o.width ?? rolled;
     const upper = kind === 'palazzo' ? 3 : r.int(1, 2) + (kind === 'casa' && r.chance(0.4) ? 1 : 0);
     const floors = Array.from({ length: upper }, (_, i) => (i === 0 ? r.range(3.3, 3.7) : r.range(2.9, 3.2)));
-    specs.push({
-      index, kind, title: r.pick(TITLES[kind]), x0: x, width,
+    return {
+      index, kind, title: r.pick(TITLES[kind]), x0: o.x0, width,
       depth: Math.round(r.range(8.6, 11) * 10) / 10,
       bays: Math.max(2, Math.min(4, Math.round((width - 0.4) / 2.65))),
       ground: r.range(3.65, 4.05), floors, attic: r.range(0.35, 0.7),
-      roof: index === terraceAt ? 'terasa' : 'sedlová', pitch: r.range(0.32, 0.42),
-      wall: walls[index]!, trim: r.pick([0xe3d8c0, 0xd6c7a8, 0xcfc4b0]), shutter: r.pick(SHUTTERS),
+      roof: o.terrace ? 'terasa' : 'sedlová', pitch: r.range(0.32, 0.42),
+      wall: o.wall, trim: r.pick([0xe3d8c0, 0xd6c7a8, 0xcfc4b0]), shutter: r.pick(SHUTTERS),
       joinery: r.pick([0xd9cfb8, 0x6a5038, 0xc9bfa8]), accent: r.pick(ACCENTS),
       arched: kind !== 'palazzo' && r.chance(0.25), hood: kind === 'palazzo' ? 'pediment' : r.pick(['none', 'flat', 'flat'] as const),
       balcony: kind === 'palazzo' ? 'wide' : r.pick(['single', 'single', 'wide', 'all', 'none'] as const),
       quoins: kind === 'palazzo' || r.chance(0.3), ivy: kind === 'casa' || r.chance(0.2),
-    });
-    x += width;
-  });
-  for (const s of specs) s.x0 -= x / 2;
-  return { specs, x0: -x / 2, x1: x / 2 };
+    };
 }
 
 export interface Placed { spec: HouseSpec; floorY: number; eave: number; ridge: number; }
@@ -86,7 +93,7 @@ export interface Placed { spec: HouseSpec; floorY: number; eave: number; ridge: 
 export function placeRow(specs: readonly HouseSpec[], t: Terrain): Placed[] {
   const out: Placed[] = [];
   for (const spec of specs) {
-    const floorY = t.range((x) => t.walk(x), spec.x0, spec.x0 + spec.width).max + 0.17;
+    const floorY = range((x) => t.walk(x), spec.x0, spec.x0 + spec.width).max + 0.17;
     const body = spec.ground + spec.floors.reduce((a, c) => a + c, 0);
     const prev = out[out.length - 1];
     // Sousední okapy nesmí splynout: dům se dorovná výškou podkroví.
@@ -99,24 +106,68 @@ export function placeRow(specs: readonly HouseSpec[], t: Terrain): Placed[] {
 
 export interface Lights { warm: THREE.Vector3[]; }
 
-export function buildHouse(b: Builder, p: Placed, row: readonly Placed[], t: Terrain, root: Rng, lights: Lights): void {
+export type Side = 'front' | 'back' | 'west' | 'east';
+/** Vstup zaznamenaný pro kontrolu přístupnosti: poslední stupeň a jeho výška. */
+export interface Entry { house: number; u: number; out: number; y: number; width: number; }
+
+/**
+ * Okolí domu v jeho vlastní soustavě: u běží podél průčelí zleva doprava,
+ * u bočních stěn od průčelí dozadu. „West“ je levý bok, „east“ pravý,
+ * bez ohledu na skutečnou světovou stranu.
+ */
+export interface Site {
+  place: (fn: () => void) => void;
+  ground: Record<Side, (u: number) => number>;
+  west?: { eave: number; ridge: number };
+  east?: { eave: number; ridge: number };
+  mural: boolean;
+  /** Volná hloubka před průčelím. */
+  apron: number;
+  /** Jen čtvrť: obecné sousedství místo jedné řady. */
+  urban?: {
+    open: (side: Side, u: number, y: number) => boolean;
+    hip: { west: boolean; east: boolean };
+    street: { west: boolean; east: boolean };
+    passage: boolean;
+    entries: Entry[];
+  };
+}
+
+/** Okolí domu v jednoduché řadě podél osy X (iterace 01). */
+export function rowSite(b: Builder, p: Placed, row: readonly Placed[], t: Terrain): Site {
+  const { spec: s } = p;
+  const exposed = row.map((h, i) => (row[i + 1] ? h.eave - row[i + 1]!.ridge : 0));
+  // Malovaná reklama jen jednou, na největším odkrytém štítu.
+  const best = Math.max(...exposed);
+  return {
+    place: (fn) => b.at(s.x0, 0, 0, 0, fn),
+    ground: {
+      front: (u) => t.walk(s.x0 + u),
+      back: (u) => t.hill(s.x0 + u, -s.depth),
+      west: (u) => t.hill(s.x0, -u),
+      east: (u) => t.hill(s.x0 + s.width, -u),
+    },
+    west: row[s.index - 1], east: row[s.index + 1], apron: 3,
+    mural: best > 1.3 && exposed.indexOf(best) === s.index,
+  };
+}
+
+export function buildHouse(b: Builder, p: Placed, site: Site, root: Rng, lights: Lights): void {
   const { spec: s, floorY, eave } = p;
+  const urban = site.urban;
   const rng = root.fork(`detail-${s.index}`);
   const W = s.width;
   const D = s.depth;
   const st: Style = { wall: s.wall, trim: s.trim, shutter: s.shutter, joinery: s.joinery };
-  const west = row[s.index - 1];
-  const east = row[s.index + 1];
-  // Malovaná reklama jen jednou, na největším odkrytém štítu.
-  const exposed = row.map((h, i) => (row[i + 1] ? h.eave - row[i + 1]!.ridge : 0));
-  const best = Math.max(...exposed);
-  const muralIndex = best > 1.3 ? exposed.indexOf(best) : -1;
-  const ground = (u: number) => t.walk(s.x0 + u);
-  const gMin = t.range(ground, 0, W).min;
-  const deep = gMin - 0.8;
+  const { west, east } = site;
+  const ground = site.ground.front;
+  const gMin = range(ground, 0, W).min;
+  const deep = (urban
+    ? Math.min(gMin, range(site.ground.back, 0, W).min, range(site.ground.west, 0, D).min, range(site.ground.east, 0, D).min)
+    : gMin) - 0.8;
   b.setPlaster(floorY, eave);
 
-  b.at(s.x0, 0, 0, 0, () => {
+  site.place(() => {
     // ── Průčelí ────────────────────────────────────────────────
     const bay = W / s.bays;
     const cu = (i: number) => bay * (i + 0.5);
@@ -132,7 +183,7 @@ export function buildHouse(b: Builder, p: Placed, row: readonly Placed[], t: Ter
     // Vstup k vyššímu konci pozemku = méně schodů; u bydlení smí být uprostřed.
     const uphill = ground(0) > ground(W) ? 0 : s.bays - 1;
     const doorBay = s.kind === 'palazzo' ? Math.floor((s.bays - 1) / 2) : uphill;
-    groundFloor(b, { s, st, floorY, bay, cu, doorBay, ground, rng, ops, draw, lights });
+    groundFloor(b, { s, st, floorY, bay, cu, doorBay, ground, rng, ops, draw, lights, site });
 
     // Balkon v 1. patře by v pevném pohledu zakryl vývěsní štít pod sebou.
     const balconyFloor = s.title ? 1 : 0;
@@ -187,8 +238,11 @@ export function buildHouse(b: Builder, p: Placed, row: readonly Placed[], t: Ter
     const gable: P2[] = s.roof === 'sedlová'
       ? [[WALL, deep], [D - WALL, deep], [D - WALL, eave + WALL * s.pitch], [D / 2, eave + (D / 2) * s.pitch], [WALL, eave + WALL * s.pitch]]
       : [[WALL, deep], [D - WALL, deep], [D - WALL, eave], [WALL, eave]];
-    const back = (u: number) => t.hill(s.x0 + W - u, -D);
-    const side = (u: number) => (east ? 0 : t.hill(s.x0 + W, -u));
+    const back = (u: number) => site.ground.back(W - u);
+    const side = site.ground.east;
+
+    if (urban) urbanWalls(b, p, site, st, levels, deep, gable, cu(doorBay), rng);
+    else {
 
     b.at(W, 0, 0, Math.PI / 2, () => {
       const free = !east;
@@ -202,29 +256,31 @@ export function buildHouse(b: Builder, p: Placed, row: readonly Placed[], t: Ter
           surround(b, o, 0.12, s.trim);
           b.box('glass', [D / 2 - 0.3, D / 2 + 0.3], [eave + 0.27, eave + 0.8], [0, 0.02], 0x2c3336);
         }
-      } else if (s.index === muralIndex) {
+      } else if (site.mural && east) {
         sign(b, root.fork('reklama').pick([['VERMUT', 'STELLA ALPINA'], ['OLIO', 'DEL COLLE'], ['AMARO', 'SAN ROCCO'], ['SAPONE', 'LA RONDINE']]), D / 2, (p.eave + east.ridge) / 2 + 0.1, 4.6, Math.min(1.7, p.eave - east.ridge - 0.3), 0.004,
           { fg: '#6d3a2a', faded: true });
       }
     });
     b.at(0, 0, -D, -Math.PI / 2, () => {
-      const wso = west ? [] : secondary(levels, [1.1, D - WALL - 0.9], (u) => t.hill(s.x0, -(D - u)), 3.2, s);
+      const wso = west ? [] : secondary(levels, [1.1, D - WALL - 0.9], (u) => site.ground.west(D - u), 3.2, s);
       wall(b, gable, wso.map((q) => q.o), s.wall);
       for (const q of wso) windowUnit(b, q.o, st, rng, { lit: rng.chance(0.3), shutters: 'open' });
-      if (!west) steppedPlinth(b, [0, D], (u) => t.hill(s.x0, -(D - u)), deep);
+      if (!west) steppedPlinth(b, [0, D], (u) => site.ground.west(D - u), deep);
     });
     b.at(W, 0, -D, Math.PI, () => {
       const so = secondary(levels, [0.9, W - 0.9], back, 2.7, s);
       wall(b, [[0, deep], [W, deep], [W, eave], [0, eave]], so.map((q) => q.o), s.wall);
       for (const q of so) windowUnit(b, q.o, st, rng, { lit: rng.chance(0.35), shutters: rng.pick(['open', 'closed', 'ajar']) });
-      const top = t.range(back, 0, W).max + 0.3;
-      b.box('stone', [0, W], [t.range(back, 0, W).min - 0.6, top], [0, 0.07], 0xa39a86);
+      const top = range(back, 0, W).max + 0.3;
+      b.box('stone', [0, W], [range(back, 0, W).min - 0.6, top], [0, 0.07], 0xa39a86);
     });
+    }
 
     // ── Střecha ───────────────────────────────────────────────
-    const lower = (n?: Placed) => !n || n.eave < eave;
+    const lower = (n?: { eave: number }) => !n || n.eave < eave;
     const roof = { width: W, depth: D, eave, pitch: s.pitch, tone: rng.range(0.88, 1.08), overWest: !west ? 0.16 : lower(west) ? 0.08 : 0, overEast: !east ? 0.16 : lower(east) ? 0.08 : 0 };
-    if (s.roof === 'sedlová') gableRoof(b, roof, rng.fork('strecha'));
+    if (s.roof === 'sedlová' && urban && (urban.hip.west || urban.hip.east)) hipRoof(b, roof, urban.hip, rng.fork('strecha'));
+    else if (s.roof === 'sedlová') gableRoof(b, roof, rng.fork('strecha'));
     else terraceRoof(b, roof, s.wall, s.trim, rng.fork('strecha'));
 
     // Dešťový svod od okapu k chodníku
@@ -240,6 +296,107 @@ export function buildHouse(b: Builder, p: Placed, row: readonly Placed[], t: Ter
         foliage(b, [gx + rng.range(-0.1, 0.1), ground(gx) + 0.3 + (reach * i) / 8, 0.1], [iw * (1 - i * 0.05), reach / 11, 0.13], 85, 0.085, GREENS, rng);
     }
   });
+}
+
+/**
+ * Volné stěny domu ve čtvrti. Každé okno i kus soklu se ptá okolí, zda je
+ * na daném místě venku volno; uliční boky rohových domů dostanou i přízemí.
+ */
+function urbanWalls(b: Builder, p: Placed, site: Site, st: Style, levels: readonly number[], deep: number, gable: readonly P2[], doorU: number, rng: Rng): void {
+  const { spec: s, floorY, eave } = p;
+  const u_ = site.urban!;
+  const W = s.width;
+  const D = s.depth;
+  const flat: P2[] = [[WALL, deep], [D - WALL, deep], [D - WALL, eave], [WALL, eave]];
+  const top = s.roof === 'sedlová' ? eave - 0.14 : eave;
+
+  const face = (side: Side, len: number, shape: readonly P2[], v: (u: number) => number, street: boolean): void => {
+    const g = (u: number) => site.ground[side](v(u));
+    const free = (u: number, y: number) => u_.open(side, v(u), y);
+    const n = Math.max(2, Math.round((len - 1.4) / 2.75));
+    const units: { o: Opening; opt: WindowOpts; balcony: boolean }[] = [];
+    const ops: Opening[] = [];
+    [floorY, ...levels].forEach((ly, f) => {
+      const h = f ? Math.min(1.5, s.floors[f - 1]! - 1.25) : 1.45;
+      for (let i = 0; i < n; i++) {
+        const u = 1.15 + ((len - 2.3) * i) / (n - 1);
+        const y = ly + (f ? 0.92 : 1.05);
+        if (![u - 0.95, u, u + 0.95].every((q) => free(q, y - 0.25) && free(q, y + h + 0.3) && y > g(q) + 0.75)) continue;
+        if (u_.passage && side === 'back' && Math.abs(u - (W - doorU)) < 2 && y < floorY + s.ground) continue;
+        // Pavlač do dvora
+        const bal = side === 'back' && f > 0 && rng.chance(0.3) && [u - 1, u + 1].every((q) => q > 0.2 && q < len - 0.2 && ly > g(q) + 2.2);
+        const o: Opening = bal ? { u, y: ly + 0.03, w: 0.95, h: h + 0.86 } : { u, y, w: 0.95, h };
+        ops.push(o);
+        units.push({ o, balcony: bal, opt: {
+          lit: rng.chance(0.36), shutters: f || !street ? rng.pick(['open', 'open', 'open', 'closed', 'ajar'] as const) : 'none',
+          hood: street && f ? s.hood === 'none' ? 'none' : 'flat' : 'none', sill: !bal, grille: !f, flowers: !bal && f > 0 && rng.chance(street ? 0.35 : 0.15),
+        } });
+      }
+    });
+    const holes = [...ops];
+    if (u_.passage && side === 'back') holes.push(archOpening(s, W - doorU, floorY));
+    wall(b, shape, holes, s.wall);
+    if (u_.passage && side === 'back') surround(b, archOpening(s, W - doorU, floorY), 0.18, s.trim, 0.08);
+    for (const q of units) {
+      windowUnit(b, q.o, st, rng, q.opt);
+      if (q.balcony) balcony(b, q.o.u, q.o.y - 0.03, 1.95, st, rng, 0.85);
+    }
+    // Sokl jen tam, kde stěna opravdu stojí v terénu
+    const m = Math.max(1, Math.round(len / 1.35));
+    const w = len / m;
+    for (let i = 0; i < m; i++) {
+      const [a, c] = [i * w, (i + 1) * w];
+      const hi = Math.max(g(a + 0.02), g(c - 0.02), g((a + c) / 2)) + 0.3;
+      if (!free((a + c) / 2, hi + 0.1)) continue;
+      if (u_.passage && side === 'back' && Math.abs((a + c) / 2 - (W - doorU)) < 1.3 + w / 2) continue;
+      b.box('stone', [a, c], [deep, hi], [0, 0.08], 0xada28c);
+      b.box('trim', [a, c], [hi, hi + 0.06], [0, 0.11], 0xc2b79f);
+    }
+    if (street || side === 'back') {
+      const a = side === 'east' ? -0.27 : 0;
+      const c = side === 'west' ? len + 0.27 : len;
+      b.box('trim', [a, c], [top - 0.1, top], [0, 0.27], s.trim);
+      b.box('trim', [a, c], [top - 0.2, top - 0.1], [0, 0.18], s.trim);
+    }
+    if (street) {
+      for (const ly of levels) b.box('trim', [0, len], [ly - 0.12, ly], [0, 0.06], s.trim);
+      if (s.quoins) {
+        const k = Math.floor((top - 0.45 - floorY) / 0.42);
+        const h = (top - 0.45 - floorY) / k;
+        for (let i = 0; i < k; i++) {
+          const w2 = i % 2 ? 0.52 : 0.34;
+          b.box('trim', side === 'east' ? [0, w2] : [len - w2, len], [floorY + i * h + 0.015, floorY + (i + 1) * h - 0.015], [0, 0.045], s.trim);
+        }
+      }
+    }
+  };
+
+  const terrace = s.roof === 'terasa';
+  b.at(W, 0, 0, Math.PI / 2, () => {
+    face('east', D, terrace || u_.hip.east ? flat : gable, (u) => u, u_.street.east);
+    if (site.mural && site.east)
+      sign(b, rng.fork('reklama').pick(MURALS), D / 2, (eave + site.east.ridge) / 2 + 0.1, 4.6, Math.min(1.7, eave - site.east.ridge - 0.3), 0.004, { fg: '#6d3a2a', faded: true });
+  });
+  b.at(0, 0, -D, -Math.PI / 2, () => face('west', D, terrace || u_.hip.west ? flat : gable, (u) => D - u, u_.street.west));
+  b.at(W, 0, -D, Math.PI, () => face('back', W, [[0, deep], [W, deep], [W, eave], [0, eave]], (u) => W - u, false));
+}
+
+const MURALS = [['VERMUT', 'STELLA ALPINA'], ['OLIO', 'DEL COLLE'], ['AMARO', 'SAN ROCCO'], ['SAPONE', 'LA RONDINE']];
+
+function archOpening(s: HouseSpec, u: number, floorY: number): Opening {
+  return { u, y: floorY + 0.02, w: Math.min(2.2, W_BAY(s) - 0.5), h: s.ground - 1.0 + 0.15, arch: true };
+}
+const W_BAY = (s: HouseSpec) => s.width / s.bays;
+
+/** Klenutý průchod celou hloubkou domu. Vrací místo pro lampu. */
+function archway(b: Builder, d: Opening, s: HouseSpec, floorY: number): THREE.Vector3 {
+  const r = d.w / 2 + 0.3;
+  const len = s.depth - 2 * WALL;
+  b.extrude('plaster', [[d.u - r, d.y - 0.02], [d.u + r, d.y - 0.02], [d.u + r, d.y + d.h + 0.3], [d.u - r, d.y + d.h + 0.3]], [outline(d)], -s.depth + WALL, len, 0xd8c9a8);
+  b.box('slab', [d.u - r, d.u + r], [floorY - 0.12, floorY + 0.015], [-s.depth - 0.12, 0.08], 0xbdb39f);
+  b.rod('iron', [d.u, d.y + d.h, -s.depth / 2], [d.u, d.y + d.h - 0.4, -s.depth / 2], 0.01, 0.01, 0x23211e, 5);
+  b.rod('bulb', [d.u, d.y + d.h - 0.66, -s.depth / 2], [d.u, d.y + d.h - 0.4, -s.depth / 2], 0.08, 0.12, 0xefe2c0, 6);
+  return b.world(d.u, d.y + d.h - 0.8, -s.depth / 2);
 }
 
 /** Rastr oken vedlejší stěny; vynechá okna, která by zasáhl svah. */
@@ -306,11 +463,12 @@ function steppedPlinth(b: Builder, span: P2, ground: (u: number) => number, deep
 
 interface GroundCtx {
   s: HouseSpec; st: Style; floorY: number; bay: number; cu: (i: number) => number; doorBay: number;
-  ground: (u: number) => number; rng: Rng; ops: Opening[]; draw: (() => void)[]; lights: Lights;
+  ground: (u: number) => number; rng: Rng; ops: Opening[]; draw: (() => void)[]; lights: Lights; site: Site;
 }
 
 function groundFloor(b: Builder, c: GroundCtx): void {
-  const { s, st, floorY, bay, cu, doorBay, ground, rng, ops, draw, lights } = c;
+  const { s, st, floorY, bay, cu, doorBay, ground, rng, ops, draw, lights, site } = c;
+  const passage = site.urban?.passage ?? false;
   const W = s.width;
   const du = cu(doorBay);
   const maxH = s.ground - 1.0;
@@ -323,12 +481,15 @@ function groundFloor(b: Builder, c: GroundCtx): void {
     : public_
       ? { u: du, y: floorY + 0.02, w: 1.25, h: maxH }
       : { u: du, y: floorY + 0.02, w: s.kind === 'palazzo' ? 1.6 : 1.3, h: maxH + (s.title ? -0.3 : 0.1), arch: true };
+  if (passage) Object.assign(d, { w: Math.min(2.2, bay - 0.5), h: maxH + 0.15 });
   ops.push(d);
   draw.push(() => {
-    door(b, d, wood, public_ || eating ? 'lit' : 'none');
+    if (passage) lights.warm.push(archway(b, d, s, floorY));
+    else door(b, d, wood, public_ || eating ? 'lit' : 'none');
     surround(b, d, eating ? 0.16 : 0.2, s.trim, 0.09);
     if (d.arch) b.box('trim', [du - 0.12, du + 0.12], [d.y + d.h - 0.02, d.y + d.h + 0.34], [0, 0.15], s.trim);
-    entrySteps(b, du, d.w + 0.7, floorY, ground);
+    const end = entrySteps(b, du, d.w + (passage ? 0.3 : 0.7), floorY, ground);
+    site.urban?.entries.push({ house: s.index, u: du, ...end, width: d.w });
   });
 
   for (let i = 0; i < s.bays; i++) {
@@ -376,7 +537,7 @@ function groundFloor(b: Builder, c: GroundCtx): void {
       b.box('iron', [pole - 0.05, pole + 0.05], [floorY + 1.24, floorY + 1.3], [0, 0.24], 0x2b2925);
       b.box('iron', [pole - 0.05, pole + 0.05], [floorY + 2.08, floorY + 2.14], [0, 0.24], 0x2b2925);
     }
-    if (eating) diningDeck(b, doorBay === 0 ? [du + d.w / 2 + 0.5, W - 0.35] : [0.35, du - d.w / 2 - 0.5], floorY, ground, rng);
+    if (eating && site.apron >= 3) diningDeck(b, doorBay === 0 ? [du + d.w / 2 + 0.5, W - 0.35] : [0.35, du - d.w / 2 - 0.5], floorY, ground, rng);
     if (s.kind === 'casa' || s.kind === 'palazzo') {
       for (const k of [-1, 1]) {
         const x = du + k * (d.w / 2 + 0.75);
@@ -389,7 +550,7 @@ function groundFloor(b: Builder, c: GroundCtx): void {
 }
 
 /** Schody dorovnají rozdíl vodorovné podlahy a šikmého chodníku. */
-function entrySteps(b: Builder, u: number, w: number, floorY: number, ground: (u: number) => number): void {
+export function entrySteps(b: Builder, u: number, w: number, floorY: number, ground: (u: number) => number): { out: number; y: number } {
   const lo = Math.min(ground(u - w / 2), ground(u + w / 2));
   const n = Math.max(1, Math.ceil((floorY - lo) / 0.175));
   const rise = (floorY - lo) / n;
@@ -400,6 +561,7 @@ function entrySteps(b: Builder, u: number, w: number, floorY: number, ground: (u
     b.box('slab', x, [lo - 0.4, floorY - k * rise], [z, z + run], k % 2 ? 0xc4b9a3 : 0xcdc2ac);
     z += run;
   }
+  return { out: z, y: lo + rise };
 }
 
 function shopWindow(b: Builder, o: Opening, s: HouseSpec, rng: Rng): void {

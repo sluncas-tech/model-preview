@@ -74,7 +74,10 @@ export class Terrain {
     out.push(to);
     return out;
   }
-  range(f: (x: number) => number, a: number, b: number): { min: number; max: number } {
+  range = range;
+}
+
+export function range(f: (x: number) => number, a: number, b: number): { min: number; max: number } {
     let min = Infinity;
     let max = -Infinity;
     for (let i = 0; i <= 24; i++) {
@@ -83,5 +86,4 @@ export class Terrain {
       max = Math.max(max, v);
     }
     return { min, max };
-  }
 }
