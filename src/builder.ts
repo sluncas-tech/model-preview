@@ -1,0 +1,163 @@
+import * as THREE from 'three';
+import { Materials, type Surface } from './materials';
+
+export type P2 = readonly [number, number];
+export type Tint = number | THREE.Color;
+
+interface Bucket { mat: THREE.Material; pos: number[]; nor: number[]; col: number[]; }
+
+/**
+ * Sběrač geometrie. Díly se zapisují v lokálních souřadnicích aktuální
+ * transformace a slévají se podle materiálu do několika málo meshů.
+ */
+export class Builder {
+  readonly group = new THREE.Group();
+  private buckets = new Map<THREE.Material, Bucket>();
+  private m = new THREE.Matrix4();
+  private stack: THREE.Matrix4[] = [];
+  private plasterRange: [number, number] = [-99, 999];
+
+  constructor(readonly mats: Materials) {}
+
+  /** Provede fn v posunuté a kolem Y (a volitelně Z) natočené soustavě. */
+  at(x: number, y: number, z: number, rotY: number, fn: () => void, rotZ = 0): void {
+    this.stack.push(this.m.clone());
+    this.m.multiply(
+      new THREE.Matrix4().compose(
+        new THREE.Vector3(x, y, z),
+        new THREE.Quaternion().setFromEuler(new THREE.Euler(0, rotY, rotZ, 'ZYX')),
+        new THREE.Vector3(1, 1, 1),
+      ),
+    );
+    fn();
+    this.m = this.stack.pop()!;
+  }
+  world(x: number, y: number, z: number): THREE.Vector3 {
+    return new THREE.Vector3(x, y, z).applyMatrix4(this.m);
+  }
+  setPlaster(base: number, top: number): void {
+    this.plasterRange = [base, top];
+  }
+
+  private bucket(kind: Surface): Bucket {
+    const mat = kind === 'plaster' ? this.mats.get(kind, ...this.plasterRange) : this.mats.get(kind);
+    let b = this.buckets.get(mat);
+    if (!b) this.buckets.set(mat, (b = { mat, pos: [], nor: [], col: [] }));
+    return b;
+  }
+
+  geo(kind: Surface, g: THREE.BufferGeometry, tint: Tint, local?: THREE.Matrix4): void {
+    const src = g.index ? g.toNonIndexed() : g;
+    if (!src.attributes.normal) src.computeVertexNormals();
+    const p = src.attributes.position!;
+    const n = src.attributes.normal!;
+    const m = local ? this.m.clone().multiply(local) : this.m;
+    const nm = new THREE.Matrix3().getNormalMatrix(m);
+    const c = new THREE.Color(tint);
+    const b = this.bucket(kind);
+    const v = new THREE.Vector3();
+    for (let i = 0; i < p.count; i++) {
+      v.fromBufferAttribute(p, i).applyMatrix4(m);
+      b.pos.push(v.x, v.y, v.z);
+      v.fromBufferAttribute(n, i).applyMatrix3(nm).normalize();
+      b.nor.push(v.x, v.y, v.z);
+      b.col.push(c.r, c.g, c.b);
+    }
+    if (src !== g) src.dispose();
+    g.dispose();
+  }
+
+  /** Čtyřúhelník proti směru hodinových ručiček při pohledu z líce. */
+  quad(kind: Surface, a: THREE.Vector3, b: THREE.Vector3, c: THREE.Vector3, d: THREE.Vector3, tint: Tint, normal?: THREE.Vector3): void {
+    const k = this.bucket(kind);
+    const col = new THREE.Color(tint);
+    const [A, B, C, D] = [a, b, c, d].map((q) => q.clone().applyMatrix4(this.m)) as [THREE.Vector3, THREE.Vector3, THREE.Vector3, THREE.Vector3];
+    const n = normal
+      ? normal.clone().transformDirection(this.m)
+      : new THREE.Vector3().subVectors(C, A).cross(new THREE.Vector3().subVectors(D, B)).normalize();
+    for (const q of [A, B, C, A, C, D]) {
+      k.pos.push(q.x, q.y, q.z);
+      k.nor.push(n.x, n.y, n.z);
+      k.col.push(col.r, col.g, col.b);
+    }
+  }
+
+  /** Kvádr zadaný rozsahy [od, do] v osách X, Y, Z. */
+  box(kind: Surface, x: P2, y: P2, z: P2, tint: Tint): void {
+    const g = new THREE.BoxGeometry(x[1] - x[0], y[1] - y[0], z[1] - z[0]);
+    g.translate((x[0] + x[1]) / 2, (y[0] + y[1]) / 2, (z[0] + z[1]) / 2);
+    this.geo(kind, g, tint);
+  }
+  /** Kvádr zadaný středem, rozměry a libovolným natočením. */
+  cbox(kind: Surface, c: [number, number, number], s: [number, number, number], tint: Tint, rot: [number, number, number] = [0, 0, 0]): void {
+    this.geo(kind, new THREE.BoxGeometry(...s), tint,
+      new THREE.Matrix4().compose(new THREE.Vector3(...c), new THREE.Quaternion().setFromEuler(new THREE.Euler(...rot)), new THREE.Vector3(1, 1, 1)));
+  }
+  /** Válec / kužel mezi dvěma body. */
+  rod(kind: Surface, a: [number, number, number], b: [number, number, number], r0: number, r1: number, tint: Tint, seg = 8): void {
+    const A = new THREE.Vector3(...a);
+    const B = new THREE.Vector3(...b);
+    const d = B.clone().sub(A);
+    const g = new THREE.CylinderGeometry(r1, r0, d.length(), seg);
+    this.geo(kind, g, tint, new THREE.Matrix4().compose(
+      A.add(B).multiplyScalar(0.5),
+      new THREE.Quaternion().setFromUnitVectors(new THREE.Vector3(0, 1, 0), d.normalize()),
+      new THREE.Vector3(1, 1, 1)));
+  }
+  /** Vytažení obrysu v rovině XY podél +Z od z0 o hloubku depth. */
+  extrude(kind: Surface, outline: readonly P2[], holes: readonly (readonly P2[])[], z0: number, depth: number, tint: Tint): void {
+    const s = new THREE.Shape(outline.map((p) => new THREE.Vector2(p[0], p[1])));
+    for (const h of holes) s.holes.push(new THREE.Path(h.map((p) => new THREE.Vector2(p[0], p[1]))));
+    const g = new THREE.ExtrudeGeometry(s, { depth, bevelEnabled: false });
+    g.translate(0, 0, z0);
+    this.geo(kind, g, tint);
+  }
+  /** Hranol s obrysem v rovině (Z, Y), vytažený od x0 do x1. */
+  prismZY(kind: Surface, outline: readonly P2[], x0: number, x1: number, tint: Tint): void {
+    const s = new THREE.Shape(outline.map((p) => new THREE.Vector2(-p[0], p[1])));
+    const g = new THREE.ExtrudeGeometry(s, { depth: x1 - x0, bevelEnabled: false });
+    g.rotateY(Math.PI / 2);
+    g.translate(x0, 0, 0);
+    this.geo(kind, g, tint);
+  }
+  /**
+   * Pás tažený po ose X. Řez je lomená čára (z, y) od severu k jihu; líc je
+   * nahoru, respektive k jihu na klesající svislé hraně.
+   */
+  sweep(kind: Surface, xs: readonly number[], section: (x: number) => P2[], tint: Tint): void {
+    const v = (x: number, p: P2) => new THREE.Vector3(x, p[1], p[0]);
+    for (let i = 0; i + 1 < xs.length; i++) {
+      const A = section(xs[i]!);
+      const B = section(xs[i + 1]!);
+      for (let j = 0; j + 1 < A.length; j++)
+        this.quad(kind, v(xs[i]!, A[j]!), v(xs[i]!, A[j + 1]!), v(xs[i + 1]!, B[j + 1]!), v(xs[i + 1]!, B[j]!), tint);
+    }
+  }
+
+  /** Samostatný objekt (cedule s texturou) v aktuální soustavě. */
+  object(o: THREE.Object3D): void {
+    o.applyMatrix4(this.m);
+    this.group.add(o);
+  }
+
+  finish(): THREE.Group {
+    for (const b of this.buckets.values()) {
+      const g = new THREE.BufferGeometry();
+      g.setAttribute('position', new THREE.Float32BufferAttribute(b.pos, 3));
+      g.setAttribute('normal', new THREE.Float32BufferAttribute(b.nor, 3));
+      g.setAttribute('color', new THREE.Float32BufferAttribute(b.col, 3));
+      const mesh = new THREE.Mesh(g, b.mat);
+      const kind = b.mat.userData.kind as Surface;
+      mesh.castShadow = kind !== 'pane' && kind !== 'bulb';
+      mesh.receiveShadow = kind !== 'bulb';
+      mesh.name = kind;
+      this.group.add(mesh);
+    }
+    this.buckets.clear();
+    return this.group;
+  }
+}
+
+export function shade(hex: number, k: number): THREE.Color {
+  return new THREE.Color(hex).multiplyScalar(k);
+}

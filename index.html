@@ -1,0 +1,36 @@
+<!doctype html>
+<html lang="cs">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Ulice ve svahu – procedurální náhled</title>
+    <link rel="icon" href="data:," />
+  </head>
+  <body>
+    <canvas id="scene" aria-label="Trojrozměrný model ulice"></canvas>
+    <aside id="panel">
+      <h1>Ulice ve svahu</h1>
+      <div class="row">
+        <button id="fixed" title="Klávesa R">Pevný pohled</button>
+        <button id="fit" title="Klávesa C">Celá ulice</button>
+        <button id="night" title="Klávesa N" aria-pressed="false">Noc</button>
+      </div>
+      <div id="status" role="status"></div>
+      <form id="seedForm">
+        <label for="seed">Seed</label>
+        <div class="row"><input id="seed" autocomplete="off" spellcheck="false" /></div>
+        <div class="row">
+          <button type="submit">Vygenerovat</button>
+          <button type="button" id="random" title="Klávesa G">Náhodný</button>
+        </div>
+      </form>
+      <details>
+        <summary>Domy od západu k východu</summary>
+        <ol id="houses"></ol>
+        <p class="small" id="stats"></p>
+      </details>
+      <p class="small">Levé tlačítko otáčí, pravé posouvá, kolečko přibližuje. Klávesy: R pevný pohled, C celá ulice, N den a noc, G náhodný seed.</p>
+    </aside>
+    <script type="module" src="/src/main.ts"></script>
+  </body>
+</html>

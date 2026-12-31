@@ -1,0 +1,21 @@
+:root { color-scheme: light; font: 14px/1.45 "Segoe UI", system-ui, sans-serif; --ink: #3a2f26; --paper: #f4ecdcee; --line: #cbb994; --accent: #8e3b2c; }
+* { box-sizing: border-box; }
+body { margin: 0; height: 100vh; overflow: hidden; color: var(--ink); background: linear-gradient(#dfe6e4, #ece2cd 70%, #e2d3b6); }
+body.night { color-scheme: dark; --ink: #e9dfcb; --paper: #1c2230e6; --line: #46506a; --accent: #d99a55; background: linear-gradient(#0d1322, #1a2136 70%, #232840); }
+canvas { display: block; width: 100vw; height: 100vh; touch-action: none; cursor: grab; }
+canvas:active { cursor: grabbing; }
+#panel { position: fixed; top: 14px; left: 14px; width: 268px; max-height: calc(100vh - 28px); overflow: auto; padding: 14px 16px; background: var(--paper); border: 1px solid var(--line); border-radius: 6px; }
+h1 { margin: 0 0 10px; font: 600 18px/1.25 Georgia, serif; }
+.row { display: flex; gap: 6px; margin-bottom: 8px; }
+button, input { font: inherit; color: inherit; border: 1px solid var(--line); border-radius: 4px; padding: 5px 9px; background: transparent; min-width: 0; }
+button { flex: 1; cursor: pointer; }
+button:hover { border-color: var(--accent); color: var(--accent); }
+:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+input { width: 100%; }
+label { display: block; margin-bottom: 3px; font-size: 12px; }
+#status { margin: 2px 0 8px; font-variant-numeric: tabular-nums; }
+details { border-top: 1px solid var(--line); padding-top: 8px; }
+summary { cursor: pointer; }
+ol { margin: 8px 0; padding-left: 20px; font-size: 12px; }
+li { margin-bottom: 5px; }
+.small { margin: 6px 0 0; font-size: 12px; opacity: .8; }
