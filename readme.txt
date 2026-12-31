@@ -1,0 +1,1 @@
+Pro zkoušku generování 3D modelu města.
