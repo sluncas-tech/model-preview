@@ -1,6 +1,8 @@
 import * as THREE from 'three';
 import './style.css';
 import { buildScene, describe, type SceneId, type StreetModel } from './scene';
+import { formatReport, measureNight } from './diagnostics';
+import { Materials, type MaterialMode } from './materials';
 import { View } from './view';
 
 const $ = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
@@ -28,10 +30,15 @@ let model: StreetModel | null = null;
 let night = params.get('noc') === '1';
 let seed = params.get('seed') || DEFAULT_SEED;
 let sceneId: SceneId = params.get('scena') === 'ulice' ? 'ulice' : 'ctvrt';
+const MODE_IDS = { A: 'matA', B: 'matB', C: 'matC' } as const;
+const wanted = (params.get('material') ?? '').toUpperCase();
+let mode: MaterialMode = wanted === 'A' || wanted === 'B' ? wanted : 'C';
 let queued = false;
+// Během měření kreslí jen měření samo.
+let busy = params.get('mereni') === '1';
 
 function draw(): void {
-  if (queued) return;
+  if (queued || busy) return;
   queued = true;
   requestAnimationFrame(() => {
     queued = false;
@@ -41,7 +48,7 @@ function draw(): void {
   });
 }
 
-function applyLight(): void {
+function applyLight(redraw = true): void {
   document.body.classList.toggle('night', night);
   $('night').setAttribute('aria-pressed', String(night));
   $('night').textContent = night ? 'Den' : 'Noc';
@@ -57,13 +64,22 @@ function applyLight(): void {
   }
   // Ve dne se světla vypnou úplně, aby je shader nepočítal.
   lamps.forEach((l) => (l.visible = night));
-  draw();
+  if (redraw) draw();
 }
 
 function syncUrl(): void {
-  const q = new URLSearchParams({ scena: sceneId, seed });
+  const q = new URLSearchParams({ scena: sceneId, seed, material: mode });
   if (night) q.set('noc', '1');
   history.replaceState(null, '', `?${q}`);
+}
+
+/** Mění jen uniformní proměnnou: geometrie, kamera i světla zůstávají. */
+function setMaterial(m: MaterialMode): void {
+  mode = m;
+  Materials.setMode(m);
+  for (const k of ['A', 'B', 'C'] as const) $(MODE_IDS[k]).setAttribute('aria-pressed', String(k === m));
+  syncUrl();
+  draw();
 }
 
 function rebuild(next: string): void {
@@ -124,13 +140,20 @@ $('night').onclick = toggleNight;
 $('random').onclick = random;
 for (const id of ['ctvrt', 'ulice'] as const)
   $(id).onclick = () => { if (sceneId !== id) { sceneId = id; rebuild(seed); fixed(); } };
+for (const k of ['A', 'B', 'C'] as const) $(MODE_IDS[k]).onclick = () => setMaterial(k);
+$('measure').onclick = () => {
+  // Měří se po čerstvém načtení, jinak už mohou být noční programy přeložené.
+  const q = new URLSearchParams({ scena: sceneId, seed, material: mode, mereni: '1' });
+  if ($<HTMLInputElement>('cold').checked) q.set('studene', '1');
+  location.search = q.toString();
+};
 $<HTMLFormElement>('seedForm').onsubmit = (e) => {
   e.preventDefault();
   rebuild($<HTMLInputElement>('seed').value);
 };
 addEventListener('keydown', (e) => {
   if (e.target instanceof HTMLInputElement || e.ctrlKey || e.metaKey || e.altKey) return;
-  const f = { r: fixed, c: fit, n: toggleNight, g: random }[e.key.toLowerCase()];
+  const f = { r: fixed, c: fit, n: toggleNight, g: random, 1: () => setMaterial('A'), 2: () => setMaterial('B'), 3: () => setMaterial('C') }[e.key.toLowerCase()];
   if (f) f();
 });
 view.controls.addEventListener('change', draw);
@@ -145,9 +168,46 @@ function resize(): void {
 }
 addEventListener('resize', resize);
 
+const measuring = params.get('mereni') === '1';
+const cold = params.get('studene') === '1';
+if (measuring) {
+  night = false;
+  if (cold) Materials.salt = ` diffuseColor.r+=${(1e-6 + Math.random() * 1e-6).toFixed(12)};`;
+}
+try {
+  await Materials.load(Math.min(16, renderer.capabilities.getMaxAnisotropy()));
+} catch {
+  mode = 'A';
+  $('notice').textContent = 'Bitmapy se nepodařilo načíst, k dispozici jsou jen procedurální materiály.';
+  $<HTMLButtonElement>('matB').disabled = $<HTMLButtonElement>('matC').disabled = true;
+}
+
 resize();
 rebuild(seed);
+setMaterial(mode);
 fixed();
 
+async function runMeasurement(): Promise<void> {
+  const out = $('report');
+  $<HTMLDetailsElement>('diag').open = true;
+  out.textContent = 'Měří se, okno teď může na desítky sekund zamrznout…';
+  await new Promise((r) => setTimeout(r, 200));
+  // Volitelně méně lamp (?lamp=9): ukáže, jak na nich závisí překlad a kreslení.
+  if (params.has('lamp')) scene.remove(...lamps.splice(Math.max(0, Number(params.get('lamp')) || 0)));
+  const report = await measureNight({
+    renderer,
+    render: () => renderer.render(scene, view.camera),
+    setNight: (n) => { night = n; applyLight(false); },
+    lights: () => lamps.length,
+    shadows: (u) => { renderer.shadowMap.autoUpdate = u; },
+    lampsOnly: (v) => lamps.forEach((l) => (l.visible = v)),
+  }, cold, model!.triangles);
+  out.textContent = formatReport(report);
+  Object.assign(window, { nightReport: report });
+  busy = false;
+  applyLight();
+}
+
 // Přístup z konzole a pro automatické ověření.
-Object.assign(window, { preview: { view, scene, rebuild, fit, fixed, THREE, renderer, get model() { return model; } } });
+Object.assign(window, { preview: { view, scene, rebuild, fit, fixed, THREE, renderer, setMaterial, get model() { return model; } } });
+if (measuring) await runMeasurement();

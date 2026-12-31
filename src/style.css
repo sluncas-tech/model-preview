@@ -10,7 +10,7 @@ h1 { margin: 0 0 10px; font: 600 18px/1.25 Georgia, serif; }
 button, input { font: inherit; color: inherit; border: 1px solid var(--line); border-radius: 4px; padding: 5px 9px; background: transparent; min-width: 0; }
 button { flex: 1; cursor: pointer; }
 button:hover { border-color: var(--accent); color: var(--accent); }
-#ctvrt[aria-pressed=true], #ulice[aria-pressed=true] { background: var(--accent); border-color: var(--accent); color: #fff6e6; }
+#ctvrt[aria-pressed=true], #ulice[aria-pressed=true], #matA[aria-pressed=true], #matB[aria-pressed=true], #matC[aria-pressed=true] { background: var(--accent); border-color: var(--accent); color: #fff6e6; }
 :focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
 input { width: 100%; }
 label { display: block; margin-bottom: 3px; font-size: 12px; }
@@ -20,3 +20,9 @@ summary { cursor: pointer; }
 ol { margin: 8px 0; padding-left: 20px; font-size: 12px; }
 li { margin-bottom: 5px; }
 .small { margin: 6px 0 0; font-size: 12px; opacity: .8; }
+#panel:has(#diag[open]) { width: 470px; max-width: calc(100vw - 28px); }
+pre { margin: 6px 0; font: 11px/1.45 Consolas, ui-monospace, monospace; overflow-x: auto; user-select: text; }
+.check { display: flex; gap: 6px; align-items: center; margin: 6px 0; }
+.check input { width: auto; }
+button:disabled { opacity: .45; cursor: default; }
+details + details { margin-top: 8px; }

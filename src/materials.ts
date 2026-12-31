@@ -1,9 +1,15 @@
 import * as THREE from 'three';
 
 /**
- * Všechny povrchy jsou procedurální a počítají se ze světové pozice.
- * Nepotřebují UV ani bitmapy a na styku dvou dílů nevzniká šev v textuře.
+ * Všechny povrchy se počítají ze světové pozice, nepotřebují UV a na styku
+ * dvou dílů nevzniká šev. Vozovka, chodník a omítka mají tři režimy:
+ *   A  původní procedurální
+ *   B  bitmapa v nominálním měřítku
+ *   C  hybrid: bitmapa a místní procedurální vlhkost, špína a barevné odchylky
+ * Režim je společná uniformní proměnná, přepnutí proto nic nepřekládá znovu.
  */
+export type MaterialMode = 'A' | 'B' | 'C';
+const MODES: readonly MaterialMode[] = ['A', 'B', 'C'];
 export type Surface =
   | 'plaster' | 'stone' | 'trim' | 'slab' | 'cobble' | 'road' | 'grass' | 'earth' | 'tile' | 'wood' | 'timber' | 'louver'
   | 'paint' | 'iron' | 'glass' | 'lit' | 'pane' | 'bulb' | 'shop' | 'leaf' | 'cloth';
@@ -55,6 +61,78 @@ const BODY: Partial<Record<Surface, string>> = {
   leaf: `c*=.75+.5*n3(vW*3.);`,
 };
 
+/** Bitmapy: soubor, strana dlaždice v metrech, průměr v lineárním světle, drsnost. */
+const BITMAP: Partial<Record<Surface, { file: string; metres: number; mean: readonly [number, number, number]; roughness: number }>> = {
+  road: { file: 'road-cobblestone-01', metres: 2, mean: [0.1739, 0.1364, 0.1044], roughness: 0.85 },
+  cobble: { file: 'road-cobblestone-01', metres: 2, mean: [0.1739, 0.1364, 0.1044], roughness: 0.85 },
+  slab: { file: 'sidewalk-stone-01', metres: 2, mean: [0.4205, 0.3552, 0.279], roughness: 0.85 },
+  plaster: { file: 'wall-plaster-01', metres: 4, mean: [0.6468, 0.4724, 0.2802], roughness: 0.95 },
+};
+
+const MAPPED = /* glsl */ `
+uniform sampler2D uTex; uniform int uMode; uniform float uMetres; uniform vec3 uMean; uniform float uRough;
+// Vlhkost spočtená u barvy se použije ještě u drsnosti.
+float gDamp=0.;
+`;
+
+/**
+ * Půdorys: X vpravo, −Z nahoru, jediná orientace pro všechny ulice, takže
+ * kresba prochází křižovatkou bez přerušení. Zeď: X nebo Z vodorovně, Y nahoru.
+ */
+const MAPPED_BODY: Partial<Record<Surface, string>> = {
+  road: /* glsl */ `
+    vec2 p=face(); if(abs(vWN.y)>.6) p.y=-p.y;
+    vec3 t=texture2D(uTex,p/uMetres).rgb*(c/vec3(.2664,.2384,.1946));
+    if(uMode==2){
+      // Bitmapa nese kameny a spáry; doplňuje se jen to, co je větší než dlaždice.
+      float a=fbm(vW*.28), b=fbm(vW*.9+17.);
+      t*=.80+.44*a;
+      t*=mix(vec3(1.03,1.,.95),vec3(.96,1.,1.04),smoothstep(.36,.62,fbm(vW*.17+40.)));
+      t=mix(t,vec3(.17,.14,.10)*(.6+.8*b),.38*smoothstep(.56,.72,b));
+      gDamp=smoothstep(.55,.70,fbm(vW*.33+9.)+.12*(b-.5));
+      t*=1.-.36*gDamp;
+    }
+    c=t;`,
+  slab: /* glsl */ `
+    // Terakota střešních teras sdílí povrch s dlažbou; pozná se podle sytosti a zůstává procedurální.
+    vec3 src=c; { PROCEDURAL } vec3 proc=c; c=src;
+    vec2 p=face(); if(abs(vWN.y)>.6) p.y=-p.y;
+    vec3 t=texture2D(uTex,p/uMetres).rgb*(c/vec3(.5089,.4508,.3467));
+    if(uMode==2){
+      float a=fbm(vW*.3+5.), b=fbm(vW*1.1+23.);
+      t*=.83+.38*a;
+      t*=mix(vec3(1.05,1.,.93),vec3(.95,1.,1.05),smoothstep(.36,.62,fbm(vW*.2+60.)));
+      t*=1.-.30*smoothstep(.55,.74,b);
+      gDamp=.8*smoothstep(.58,.72,fbm(vW*.4+31.));
+      t*=1.-.28*gDamp;
+    }
+    bool terra=src.b<src.r*.4; if(terra) gDamp=0.;
+    c=terra?proc:t;`,
+  plaster: /* glsl */ `
+    // Posun podle domu, aby sousedé neměli stejnou skvrnu na stejném místě. Bez rotace.
+    vec2 o=fract(vec2(uBase*7.31+uTop*3.17,uTop*5.77+uBase*1.93));
+    vec2 q=face()/uMetres;
+    vec3 d=texture2D(uTex,q+o).rgb/uMean;
+    if(uMode==1) c*=d;
+    else {
+      // Druhý odběr téže bitmapy se střídá v nepravidelných plochách: opakování po 4 m zmizí.
+      vec3 e=texture2D(uTex,vec2(-q.x,q.y)+o.yx+vec2(.37,.53)).rgb/uMean;
+      float n=fbm(vW*.42+13.);
+      d=mix(d,e,smoothstep(.44,.54,n));
+      float h=max(vW.y-uBase,0.), a=fbm(vW*.55), b=fbm(vW*1.7+11.);
+      // Opotřebení: dole a v nepravidelných plochách plná bitmapa, jinde klidnější omítka.
+      float worn=clamp(1.15*smoothstep(3.4,.2,h+2.*(a-.5))+smoothstep(.50,.66,fbm(vW*.5+31.)),0.,1.);
+      d=mix(vec3(1.),d,mix(.42,1.,worn));
+      c*=d*(.88+.24*a);
+      // Vzlínající vlhkost u soklu a stékání pod římsou; bitmapa tuto polohu nezná.
+      gDamp=.9*smoothstep(1.5+1.1*(b-.4),.1,h);
+      c*=mix(vec3(1.),vec3(.66,.68,.63),gDamp*(.55+.6*b));
+      float drip=n3(vec3(vW.x*4.,vW.y*.35,vW.z*4.));
+      c*=1.-.24*smoothstep(.45,.9,drip)*smoothstep(uTop-2.4,uTop,vW.y);
+    }`,
+};
+MAPPED_BODY.cobble = MAPPED_BODY.road;
+
 const BASE: Record<Surface, THREE.MeshStandardMaterialParameters> = {
   plaster: { roughness: 0.95 }, stone: { roughness: 0.95 }, trim: { roughness: 0.9 }, slab: { roughness: 0.9 },
   cobble: { roughness: 0.82 }, road: { roughness: 0.82 }, grass: { roughness: 1 }, earth: { roughness: 1 }, tile: { roughness: 0.85, side: THREE.DoubleSide },
@@ -71,6 +149,29 @@ const GLOW: Partial<Record<Surface, [number, number]>> = {
 
 export class Materials {
   private cache = new Map<string, THREE.MeshStandardMaterial>();
+  /** Měření: jedinečný dovětek shaderu obejde mezipaměť přeložených programů. */
+  static salt = '';
+  private static mode = { value: 0 };
+  private static maps = new Map<string, THREE.Texture>();
+
+  static setMode(m: MaterialMode): void {
+    Materials.mode.value = MODES.indexOf(m);
+  }
+  /** Načte bitmapy jednou pro všechny scény. Sítě je dostanou přes společnou instanci textury. */
+  static load(anisotropy: number, loader = new THREE.TextureLoader()): Promise<void[]> {
+    const files = new Set(Object.values(BITMAP).map((b) => b.file));
+    return Promise.all([...files].map(async (f) => {
+      const t = await loader.loadAsync(`${import.meta.env.BASE_URL}textures/${f}.webp`);
+      t.colorSpace = THREE.SRGBColorSpace;
+      t.wrapS = t.wrapT = THREE.RepeatWrapping;
+      t.minFilter = THREE.LinearMipmapLinearFilter;
+      t.magFilter = THREE.LinearFilter;
+      t.generateMipmaps = true;
+      t.anisotropy = anisotropy;
+      t.needsUpdate = true;
+      Materials.maps.set(f, t);
+    }));
+  }
 
   get(kind: Surface, base = -99, top = 999): THREE.MeshStandardMaterial {
     const key = `${kind}|${base}|${top}`;
@@ -78,7 +179,9 @@ export class Materials {
     if (m) return m;
     m = new THREE.MeshStandardMaterial({ vertexColors: true, ...BASE[kind] });
     const body = BODY[kind];
-    if (body) {
+    const map = BITMAP[kind];
+    if (body || Materials.salt) {
+      const code = map ? `if(uMode==0){ ${body} } else { ${MAPPED_BODY[kind]!.replace('PROCEDURAL', body!)} }` : (body ?? '');
       m.onBeforeCompile = (s) => {
         s.uniforms.uBase = { value: base };
         s.uniforms.uTop = { value: top };
@@ -87,14 +190,23 @@ export class Materials {
           .replace('#include <project_vertex>',
             '#include <project_vertex>\nvW=(modelMatrix*vec4(transformed,1.)).xyz; vWN=mat3(modelMatrix)*normal;');
         s.fragmentShader = s.fragmentShader
-          .replace('#include <common>', `#include <common>\n${NOISE}`)
-          .replace('#include <color_fragment>', `#include <color_fragment>\n{ vec3 c=diffuseColor.rgb; ${body}\n diffuseColor.rgb=c; }`);
+          .replace('#include <common>', `#include <common>\n${NOISE}${map ? MAPPED : ''}`)
+          .replace('#include <color_fragment>', `#include <color_fragment>\n{ vec3 c=diffuseColor.rgb; ${code}\n diffuseColor.rgb=c; ${Materials.salt} }`);
+        if (map) {
+          s.uniforms.uTex = { value: Materials.maps.get(map.file) };
+          s.uniforms.uMode = Materials.mode;
+          s.uniforms.uMetres = { value: map.metres };
+          s.uniforms.uMean = { value: new THREE.Vector3(...map.mean) };
+          s.uniforms.uRough = { value: map.roughness };
+          s.fragmentShader = s.fragmentShader.replace('#include <roughnessmap_fragment>',
+            `#include <roughnessmap_fragment>\nif(uMode>0) roughnessFactor=mix(uRough,${kind === 'plaster' ? '.8' : '.42'},gDamp*.8);`);
+        }
         // Listy sdílejí normálu koruny; u rubové strany se nesmí otočit.
         if (kind === 'leaf')
           s.fragmentShader = s.fragmentShader.replace('#include <normal_fragment_begin>',
             '#include <normal_fragment_begin>\nnormal=normalize(vNormal); nonPerturbedNormal=normal;');
       };
-      m.customProgramCacheKey = () => kind;
+      m.customProgramCacheKey = () => (body ? kind : 'prosty') + Materials.salt;
     }
     m.userData.kind = kind;
     this.cache.set(key, m);

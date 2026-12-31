@@ -19,6 +19,12 @@
         <button id="fit" title="Klávesa C">Celý model</button>
         <button id="night" title="Klávesa N" aria-pressed="false">Noc</button>
       </div>
+      <div class="row" role="group" aria-label="Materiály vozovky, chodníku a omítky">
+        <button id="matA" title="A: procedurální, klávesa 1">Původní</button>
+        <button id="matB" title="B: bitmapový, klávesa 2">Bitmapy</button>
+        <button id="matC" title="C: hybridní, klávesa 3">Hybrid</button>
+      </div>
+      <div id="notice" role="alert"></div>
       <div id="status" role="status"></div>
       <form id="seedForm">
         <label for="seed">Seed</label>
@@ -33,7 +39,14 @@
         <ol id="houses"></ol>
         <p class="small" id="stats"></p>
       </details>
-      <p class="small">Levé tlačítko otáčí, pravé posouvá, kolečko přibližuje. Klávesy: R pevný pohled, C celý model, N den a noc, G náhodný seed.</p>
+      <details id="diag">
+        <summary>Měření přepnutí na noc</summary>
+        <p class="small">Stránka se znovu načte a změří první a opakované přepnutí. Nechte ji na popředí.</p>
+        <label class="check"><input type="checkbox" id="cold" checked /> Obejít mezipaměť shaderů</label>
+        <div class="row"><button id="measure" type="button">Změřit</button></div>
+        <pre id="report"></pre>
+      </details>
+      <p class="small">Levé tlačítko otáčí, pravé posouvá, kolečko přibližuje. Klávesy: R pevný pohled, C celý model, N den a noc, G náhodný seed, 1 až 3 materiály.</p>
     </aside>
     <script type="module" src="/src/main.ts"></script>
   </body>
