@@ -516,7 +516,7 @@ function groundFloor(b: Builder, c: GroundCtx): void {
   ops.push(d);
   draw.push(() => {
     if (passage) lights.warm.push(archway(b, d, s, floorY));
-    else door(b, d, wood, public_ || eating ? 'lit' : 'none');
+    else { b.venue = eating ? 'podnik' : public_ ? 'obchod' : ''; door(b, d, wood, public_ || eating ? 'lit' : 'none'); b.venue = ''; }
     surround(b, d, eating ? 0.16 : 0.2, s.trim, 0.09);
     if (d.arch) b.box('trim', [du - 0.12, du + 0.12], [d.y + d.h - 0.02, d.y + d.h + 0.34], [0, 0.15], s.trim);
     const end = entrySteps(b, du, d.w + (passage ? 0.3 : 0.7), floorY, ground);
@@ -534,7 +534,9 @@ function groundFloor(b: Builder, c: GroundCtx): void {
       const o: Opening = { u, y: floorY + 0.45, w: d.w, h: d.y + d.h - floorY - 0.45, arch: true };
       ops.push(o);
       draw.push(() => {
+        b.venue = 'podnik';
         windowUnit(b, o, { ...st, joinery: s.accent }, rng, { lit: true });
+        b.venue = '';
       });
     } else {
       const o: Opening = { u, y: floorY + 1.05, w: 1.0, h: 1.5 };
@@ -544,6 +546,7 @@ function groundFloor(b: Builder, c: GroundCtx): void {
   }
 
   draw.push(() => {
+    if (eating) b.venue = 'podnik';
     const top = floorY + s.ground;
     if (s.title) {
       const w = Math.min(W - 1.3, 0.42 * s.title.length + 0.9);
@@ -577,6 +580,7 @@ function groundFloor(b: Builder, c: GroundCtx): void {
     }
     const lu = doorBay === s.bays - 1 ? du - d.w / 2 - 0.45 : du + d.w / 2 + 0.45;
     lights.warm.push(lantern(b, lu, floorY + 2.45));
+    b.venue = '';
   });
 }
 
@@ -599,6 +603,7 @@ function shopWindow(b: Builder, o: Opening, s: HouseSpec, rng: Rng): void {
   const [l, r] = [o.u - o.w / 2, o.u + o.w / 2];
   const back = -1.15;
   // Interiér výlohy
+  b.light('výloha', [l, r], [o.y, o.y + o.h], -0.15, () => {
   b.box('shop', [l - 0.2, r + 0.2], [o.y - 0.05, o.y], [back, -WALL], 0x9a7650);
   b.box('shop', [l - 0.2, r + 0.2], [o.y, o.y + o.h + 0.1], [back - 0.03, back], 0x8c7a5e);
   for (const x of [l - 0.22, r + 0.2]) b.box('shop', [x, x + 0.02], [o.y, o.y + o.h + 0.1], [back, -WALL], 0x7d6b52);
@@ -616,6 +621,7 @@ function shopWindow(b: Builder, o: Opening, s: HouseSpec, rng: Rng): void {
       x += w + rng.range(0.03, 0.1);
     }
   }
+  });
   b.box('pane', [l, r], [o.y, o.y + o.h], [-0.18, -0.17], 0xcfe0e0);
   joinery(b, o, s.accent, 0);
   b.box('paint', [l, r], [o.y + o.h * 0.78, o.y + o.h * 0.78 + 0.05], [-0.2, -0.11], s.accent);

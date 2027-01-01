@@ -8,8 +8,12 @@ const SCRATCH = new THREE.Color();
 const Q = new Array<number>(12).fill(0);
 const ORDER = [0, 3, 6, 0, 6, 9] as const;
 
-/** runs: od kterého vrcholu platí která značka objektu. */
-interface Bucket { mat: THREE.Material; pos: number[]; nor: number[]; col: number[]; runs: [from: number, tag: number][]; }
+/** runs: od kterého vrcholu platí která značka objektu; lit: totéž pro světelný zdroj. */
+interface Bucket { mat: THREE.Material; pos: number[]; nor: number[]; col: number[]; runs: [from: number, tag: number][]; lit: [from: number, source: number][]; }
+/** Provoz domu, ke kterému patří svítící plocha; podle něj se zdroje dělí do skupin. */
+export type Venue = '' | 'obchod' | 'podnik' | 'kostel';
+/** Svítící plocha z materiálu generátoru (iterace 05D1b). Jen záznam, geometrii ani náhodu nemění. */
+export interface Source { id: number; kind: 'okno' | 'žárovka' | 'výloha'; tag: number; venue: Venue; centre: THREE.Vector3; /** Ven z domu. */ normal: THREE.Vector3; size: [w: number, h: number] }
 
 /**
  * Sběrač geometrie. Díly se zapisují v lokálních souřadnicích aktuální
@@ -23,6 +27,9 @@ export class Builder {
   private plasterRange: [number, number] = [-99, 999];
   /** Značka objektu, ke kterému patří následující geometrie (dům, kostel); 0 = pozadí. Geometrii nemění. */
   tag = 0;
+  venue: Venue = '';
+  readonly sources: Source[] = [];
+  private source = 0;
 
   /**
    * proxy: pomocná geometrie pro zakrývání. Střechy jsou hladké, koruny tvoří jednoduchá
@@ -53,12 +60,28 @@ export class Builder {
   private bucket(kind: Surface): Bucket {
     const mat = kind === 'plaster' ? this.mats.get(kind, ...this.plasterRange) : this.mats.get(kind);
     let b = this.buckets.get(mat);
-    if (!b) this.buckets.set(mat, (b = { mat, pos: [], nor: [], col: [], runs: [] }));
+    if (!b) this.buckets.set(mat, (b = { mat, pos: [], nor: [], col: [], runs: [], lit: [] }));
     if (b.runs[b.runs.length - 1]?.[1] !== this.tag) b.runs.push([b.pos.length / 3, this.tag]);
+    if ((b.lit[b.lit.length - 1]?.[1] ?? 0) !== this.source) b.lit.push([b.pos.length / 3, this.source]);
     return b;
+  }
+  /** Zapíše zdroj s rozměry v rovině XY místní soustavy a provede fn; její geometrie ke zdroji patří. */
+  light(kind: Source['kind'], x: P2, y: P2, z: number, fn: () => void): void {
+    const normal = new THREE.Vector3(0, 0, 1).transformDirection(this.m);
+    this.sources.push({ id: this.sources.length + 1, kind, tag: this.tag, venue: this.venue, centre: this.world((x[0] + x[1]) / 2, (y[0] + y[1]) / 2, z), normal, size: [x[1] - x[0], y[1] - y[0]] });
+    this.source = this.sources.length;
+    fn();
+    this.source = 0;
   }
 
   geo(kind: Surface, g: THREE.BufferGeometry, tint: Tint, local?: THREE.Matrix4): void {
+    if ((kind === 'lit' || kind === 'bulb') && !this.source) {
+      g.computeBoundingBox();
+      const q = g.boundingBox!.clone();
+      if (local) q.applyMatrix4(local);
+      this.light(kind === 'lit' ? 'okno' : 'žárovka', [q.min.x, q.max.x], [q.min.y, q.max.y], kind === 'lit' ? q.max.z : (q.min.z + q.max.z) / 2, () => this.geo(kind, g, tint, local));
+      return;
+    }
     const src = g.index ? g.toNonIndexed() : g;
     if (!src.attributes.normal) src.computeVertexNormals();
     const p = src.attributes.position!;
@@ -191,6 +214,7 @@ export class Builder {
   object(o: THREE.Object3D): void {
     o.applyMatrix4(this.m);
     o.userData.runs = [[0, this.tag]];
+    o.userData.venue = this.venue;
     this.group.add(o);
   }
 
@@ -206,9 +230,11 @@ export class Builder {
       mesh.receiveShadow = kind !== 'bulb';
       mesh.name = kind;
       mesh.userData.runs = b.runs;
+      mesh.userData.lit = b.lit;
       this.group.add(mesh);
     }
     this.buckets.clear();
+    this.group.userData.sources = this.sources;
     return this.group;
   }
 }

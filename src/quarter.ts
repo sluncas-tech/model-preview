@@ -375,8 +375,10 @@ export function buildQuarter(b: Builder, rng: Rng, lights: Lights): District {
   const ce: Entry[] = [];
   b.tag = buildings.length + 1;
   buildings.push({ id: b.tag, type: 'kostel', name: 'Kostel', zone: 'náměstí' });
+  b.venue = 'kostel';
   b.at(co.x, 0, co.z, Math.atan2(-bis.x, -bis.z), () => buildChurch(b, church, cg, lights, ce, rng.fork('kostel')));
   b.tag = 0;
+  b.venue = '';
   for (const q of ce) { const p = pt(q.u, -(q.out + 0.2)); entries.push({ probes: [[p.x, p.z]], y: q.y, floor: cf, label: 'kostel' }); }
 
   let base = Infinity;

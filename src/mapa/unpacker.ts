@@ -11,7 +11,7 @@ function start(): Worker {
   w.onerror = () => { for (const q of waiting.values()) q.fail(new Error('Pracovní vlákno selhalo.')); waiting.clear(); };
   return w;
 }
-/** side > 0: hloubková dlaždice dané strany; 0: prostá data. */
+/** side > 0: hloubková dlaždice dané strany; 0: prostá data; −1: umělé světlo dlaždice. */
 export function inflate(body: ArrayBuffer, side = 0): Promise<ArrayBuffer> {
   worker ??= start();
   const id = next++;

@@ -1,4 +1,5 @@
 import { GUTTER, TILE } from '../src/mapa/grid.ts';
+import { FIELD, GLOW_STEPS, HALF } from '../src/mapa/lamps.ts';
 import { decodeNormal, encodeNormal } from '../src/mapa/normals.ts';
 
 /**
@@ -163,6 +164,38 @@ export function reduceNormals(level, depth) {
       let v = t[same[0] ?? q];
       if (same.some((p) => t[p] !== v)) { const s = [0, 0, 0]; for (const p of same) decodeNormal(t[p]).forEach((w, n) => { s[n] += w; }); if (Math.hypot(...s) > 0.1) v = encodeNormal(s); }
       o[(oy + y) * TILE + ox + x] = v;
+    }
+  }
+  return out;
+}
+/** Osvit jedné skupiny pro celé město. Bajty jsou odmocniny, průměruje se proto druhá mocnina. */
+export class Field {
+  constructor(w, h, v = new Uint8Array(w * h)) { this.w = w; this.h = h; this.v = v; }
+  halve() {
+    const w = this.w >> 1, h = this.h >> 1, o = new Uint8Array(w * h), v = this.v;
+    for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) { const i = 2 * y * this.w + 2 * x; o[y * w + x] = Math.round(Math.sqrt((v[i] ** 2 + v[i + 1] ** 2 + v[i + this.w] ** 2 + v[i + this.w + 1] ** 2) / 4)); }
+    return new Field(w, h, o);
+  }
+  /** Výřez dlaždice s pixelem přesahu ze sousedů; na okraji obrazu se opakuje krajní pixel. */
+  tile(i, j) {
+    const o = new Uint8Array(FIELD * FIELD), c = (q, n) => Math.min(n - 1, Math.max(0, q));
+    for (let y = 0; y < FIELD; y++) { const Y = j * HALF + y - 1; if (Y > this.h) break; for (let x = 0; x < FIELD; x++) { const X = i * HALF + x - 1; if (X <= this.w) o[y * FIELD + x] = this.v[c(Y, this.h) * this.w + c(X, this.w)]; } }
+    return o;
+  }
+}
+/** Poloviční úroveň svítících ploch: průměrná síla ze čtyř pixelů, skupina té nejsilnější. Skupiny se nemíchají. */
+export function reduceGlow(level) {
+  const out = new DepthLevel(level.w >> 1, level.h >> 1), H = TILE / 2, S = GLOW_STEPS;
+  for (const [k, t] of level.tiles) {
+    const i = k % level.cols, j = Math.floor(k / level.cols);
+    if (i >> 1 >= out.cols || j >> 1 >= out.rows || !t.some((v) => v)) continue;
+    const o = out.tile(i >> 1, j >> 1, true), ox = (i & 1) * H, oy = (j & 1) * H;
+    for (let y = 0; y < H; y++) for (let x = 0; x < H; x++) {
+      const q = 2 * y * TILE + 2 * x, four = [t[q], t[q + 1], t[q + TILE], t[q + TILE + 1]].filter((v) => v);
+      if (!four.length) continue;
+      // Síla je odmocnina jasu, průměr se proto počítá z druhých mocnin přes všechny čtyři pixely.
+      const best = four.reduce((a, b) => ((b - 1) % S > (a - 1) % S ? b : a)), s = Math.round(Math.sqrt(four.reduce((a, v) => a + ((v - 1) % S) ** 2, 0) / 4));
+      o[(oy + y) * TILE + ox + x] = s ? 1 + Math.floor((best - 1) / S) * S + s : 0;
     }
   }
   return out;

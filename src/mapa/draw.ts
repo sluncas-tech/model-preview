@@ -1,7 +1,9 @@
 import { GUTTER, TILE, type Camera, type Piece } from './grid.ts';
-import { program, uniforms } from './gl.ts';
+import { linked, program, uniforms, type Pending } from './gl.ts';
 import { ID_BYTES, MAX_IDS, type IdTile } from './ids.ts';
 import { CHOSEN, type Style } from './marks.ts';
+import type { LampTextures } from './lamplight.ts';
+import { FIELD, GLOW_MAX, GLOW_STEPS, LIGHT_MAX } from './lamps.ts';
 import type { Tone } from './sun.ts';
 
 const VS = `uniform vec4 box; uniform vec4 tex; out highp vec2 uv;
@@ -37,9 +39,25 @@ export const ACES_GLSL = `vec3 film(vec3 c){ c=mat3(.59719,.076,.0284,.35458,.90
  * Denní cyklus: barevný základ × (slunce podle prolnutých stavů + obloha). Všechno se
  * sčítá v lineárním světle, další nezávislý zdroj se proto přidá jako další sčítanec.
  */
-const LIT = `uniform sampler2D light; uniform vec3 weights; uniform vec3 sunTone; uniform vec3 skyTone; uniform vec3 groundTone; ${ACES_GLSL}
+const DAYLIGHT = `uniform sampler2D light; uniform vec3 weights; uniform vec3 sunTone; uniform vec3 skyTone; uniform vec3 groundTone; ${ACES_GLSL}`;
+const LIT = `${DAYLIGHT}
 void lit(){ if(o.a==0.) return; vec4 l=texture(light,(uv*${SIDE}.-${GUTTER}.)/${TILE}.);
   vec3 e=sunTone*dot(l.rgb,weights)+mix(groundTone,skyTone,l.a); o.rgb=film(o.rgb/o.a*e*.3183099)*o.a; }`;
+/**
+ * Večer: k témuž součtu přibude osvit skupin × barva povrchu a svit samotných ploch.
+ * Sčítá se v lineárním světle před tónováním, jasná místa proto nepřetečou do jednolité barvy.
+ * Svítící plochy se čtou po pixelech a váží se až jejich jas, skupiny se nikdy nesmíchají.
+ */
+const NIGHT = `uniform sampler2D four; uniform sampler2D fifth; uniform highp usampler2D glow; uniform vec3 lamp[5]; uniform ivec3 part; ${DAYLIGHT}
+vec3 shine(ivec2 q){ int v=int(texelFetch(glow,clamp(q,ivec2(0),ivec2(${TILE - 1})),0).r); if(v==0) return vec3(0.); float s=float((v-1)%${GLOW_STEPS})/${GLOW_STEPS - 1}.; return lamp[(v-1)/${GLOW_STEPS}]*s*s*${GLOW_MAX.toFixed(1)}; }
+void lit(){ if(o.a==0.) return; vec2 p=uv*${SIDE}.-${GUTTER}.; vec4 l=texture(light,p/${TILE}.);
+  vec3 e=sunTone*dot(l.rgb,weights)+mix(groundTone,skyTone,l.a), g=vec3(0.);
+  vec2 h=(p*.5+1.)/${FIELD}.; if(part.x==1){ vec4 v=texture(four,h); v*=v*${LIGHT_MAX.toFixed(1)}; e+=lamp[0]*v.r+lamp[1]*v.g+lamp[2]*v.b+lamp[3]*v.a; }
+  if(part.y==1){ float v=texture(fifth,h).r; e+=lamp[4]*v*v*${LIGHT_MAX.toFixed(1)}; }
+  if(part.z==1){
+    if(spread==0.){ vec2 a=p-.5, f=a-floor(a); ivec2 q=ivec2(floor(a)); g=mix(mix(shine(q),shine(q+ivec2(1,0)),f.x),mix(shine(q+ivec2(0,1)),shine(q+ivec2(1,1)),f.x),f.y); }
+    else { float s=spread*${SIDE}.; g=.25*(shine(ivec2(floor(p-s)))+shine(ivec2(floor(p+vec2(s,-s))))+shine(ivec2(floor(p+vec2(-s,s))))+shine(ivec2(floor(p+s)))); } }
+  o.rgb=film(o.rgb/o.a*e*.3183099+g*.3183099)*o.a; }`;
 const flat = (mark: boolean, lit = false) => `precision highp float; precision highp int; ${COLOUR} ${lit ? LIT : ''} ${mark ? MARK : ''} void main(){ colour(); ${lit ? 'lit();' : ''} ${mark ? 'mark();' : ''} }`;
 /** Metoda A: tentýž průchod zapíše i hloubku města. Hodnoty se nefiltrují, průměr popředí a pozadí by nic neznamenal. */
 const deepen = (mark: boolean, lit = false) => `precision highp float; precision highp int; uniform highp usampler2D deep; ${COLOUR} ${lit ? LIT : ''} ${mark ? MARK : ''}
@@ -52,8 +70,10 @@ export const LIGHT_BYTES = TILE * TILE * 4;
 /** Obraz dlaždice a v metodě A i její hloubka; načítají a uvolňují se vždy spolu. */
 export interface Tile { colour: WebGLTexture; depth: WebGLTexture | null; /** Identifikační mapa v paměti; null = jen pozadí. */ ids: IdTile | null; /** Její textura vznikne, až když se v dlaždici něco zvýrazní. */ who: WebGLTexture | null; fresh: boolean;
   /** Denní cyklus: normály a spočtené světlo (tři stavy slunce a podíl oblohy) s vydáním každého stavu. */
-  normal: WebGLTexture | null; light: WebGLTexture | null; lit: boolean; versions: [number, number, number] }
-type Name = 'box' | 'tex' | 'spread' | 'map' | 'deep' | 'who' | 'family' | 'chosen' | 'light' | 'weights' | 'sunTone' | 'skyTone' | 'groundTone';
+  normal: WebGLTexture | null; light: WebGLTexture | null; lit: boolean; versions: [number, number, number];
+  /** Umělé světlo; spravuje ho lamplight.ts. */
+  lamps: LampTextures | null }
+type Name = 'box' | 'tex' | 'spread' | 'map' | 'deep' | 'who' | 'family' | 'chosen' | 'light' | 'weights' | 'sunTone' | 'skyTone' | 'groundTone' | 'four' | 'fifth' | 'glow' | 'lamp' | 'part';
 interface Program { p: WebGLProgram; u: Record<Name, WebGLUniformLocation | null> }
 
 export class Painter {
@@ -64,7 +84,14 @@ export class Painter {
   /** Totéž s denním cyklem; přeloží se až při jeho zapnutí. */
   private litPrograms: [Program, Program][] | null = null;
   private make!: (fs: string) => Program;
+  /** Večerní varianty; překládají se na pozadí a použijí se, až když umělé světlo svítí. */
+  private nightPending: Pending[] | null = null;
+  private nightPrograms: [Program, Program][] | null = null;
+  lamps: Float32Array | null = null;
+  freeLamps: ((t: Tile) => void) | null = null;
+  nightMs = 0;
   lighting: { tone: Tone; weights: readonly number[] } | null = null;
+  private night: [Program, Program] | null = null;
   private lightSet = new Set<Program>();
   private now: Program | null = null;
   private whoCount = 0;
@@ -86,12 +113,12 @@ export class Painter {
     this.pool = [];
     this.whoCount = 0;
     const make = (fs: string): Program => {
-      const p = program(gl, VS, fs), u = uniforms(gl, p, ['box', 'tex', 'spread', 'map', 'deep', 'who', 'family', 'chosen', 'light', 'weights', 'sunTone', 'skyTone', 'groundTone']);
+      const p = program(gl, VS, fs), u = uniforms(gl, p, ['box', 'tex', 'spread', 'map', 'deep', 'who', 'family', 'chosen', 'light', 'weights', 'sunTone', 'skyTone', 'groundTone', 'four', 'fifth', 'glow', 'lamp', 'part']);
       gl.useProgram(p);
       gl.uniform1i(u.map, 0); gl.uniform1i(u.deep, 1); gl.uniform1i(u.who, 2); gl.uniform1i(u.light, 3);
       return { p, u };
     };
-    this.make = make; this.litPrograms = null;
+    this.make = make; this.litPrograms = null; this.nightPending = null; this.nightPrograms = null;
     this.programs = [[make(flat(false)), make(flat(true))], [make(deepen(false)), make(deepen(true))]];
     this.vao = gl.createVertexArray();
   }
@@ -102,11 +129,32 @@ export class Painter {
     this.litPrograms = [[this.make(flat(false, true)), this.make(flat(true, true))], [this.make(deepen(false, true)), this.make(deepen(true, true))]];
     return performance.now() - t;
   }
+  /** Zadá večerní programy k překladu; hlavní vlákno na ně nečeká. */
+  prepareNight(): void {
+    if (this.nightPending) return;
+    const t = performance.now(), swap = (s: string) => s.replace(LIT, () => NIGHT);
+    this.nightPending = [flat(false, true), flat(true, true), deepen(false, true), deepen(true, true)].map((s) => linked(this.gl, VS, swap(s)));
+    this.nightMs += performance.now() - t;
+  }
+  get nightReady(): boolean {
+    if (this.nightPrograms) return true;
+    if (!this.nightPending?.every((q) => q.ready())) return false;
+    const gl = this.gl, t = performance.now(), all = this.nightPending.map((q): Program => {
+      q.check();
+      const u = uniforms(gl, q.p, ['box', 'tex', 'spread', 'map', 'deep', 'who', 'family', 'chosen', 'light', 'weights', 'sunTone', 'skyTone', 'groundTone', 'four', 'fifth', 'glow', 'lamp', 'part']);
+      gl.useProgram(q.p);
+      gl.uniform1i(u.map, 0); gl.uniform1i(u.deep, 1); gl.uniform1i(u.who, 2); gl.uniform1i(u.light, 3); gl.uniform1i(u.four, 4); gl.uniform1i(u.fifth, 5); gl.uniform1i(u.glow, 6);
+      return { p: q.p, u };
+    });
+    this.nightPrograms = [[all[0]!, all[1]!], [all[2]!, all[3]!]];
+    this.nightMs += performance.now() - t;
+    return true;
+  }
   /** Jedna dlaždice do textur; prázdné místo ve skladu se použije znovu. */
   upload(image: ImageBitmap, depth: Uint16Array | null, ids: IdTile | null, normals: Uint8Array | null = null): Tile {
     const gl = this.gl;
     const k = this.pool.findIndex((t) => !t.depth === !depth && !t.normal === !normals);
-    const tile: Tile = k >= 0 ? this.pool.splice(k, 1)[0]! : { colour: this.texture(normals ? gl.SRGB8_ALPHA8 : gl.RGBA8, SIDE, gl.LINEAR), depth: depth ? this.texture(gl.R16UI, TILE, gl.NEAREST) : null, ids: null, who: null, fresh: false, normal: normals ? this.texture(gl.RG8, TILE, gl.NEAREST) : null, light: normals ? this.texture(gl.RGBA8, TILE, gl.LINEAR) : null, lit: false, versions: [0, 0, 0] };
+    const tile: Tile = k >= 0 ? this.pool.splice(k, 1)[0]! : { colour: this.texture(normals ? gl.SRGB8_ALPHA8 : gl.RGBA8, SIDE, gl.LINEAR), depth: depth ? this.texture(gl.R16UI, TILE, gl.NEAREST) : null, ids: null, who: null, fresh: false, normal: normals ? this.texture(gl.RG8, TILE, gl.NEAREST) : null, light: normals ? this.texture(gl.RGBA8, TILE, gl.LINEAR) : null, lit: false, versions: [0, 0, 0], lamps: null };
     tile.lit = false; tile.versions = [0, 0, 0];
     tile.ids = ids; tile.fresh = false;
     gl.activeTexture(gl.TEXTURE0);
@@ -134,6 +182,7 @@ export class Painter {
   /** Po obnově ztraceného kontextu staré textury neplatí a zahodí se. */
   release(t: Tile): void {
     t.ids = null;
+    if (t.lamps) { this.freeLamps?.(t); t.lamps = null; }
     if (!this.gl.isTexture(t.colour)) return;
     if (this.pool.length < this.poolMax) this.pool.push(t); else this.drop(t);
   }
@@ -151,6 +200,7 @@ export class Painter {
     gl.clearDepth(1);
     gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
     this.pair = (lit ? this.litPrograms! : this.programs)[depth ? 1 : 0]!;
+    this.night = lit && this.lamps && this.nightPrograms ? this.nightPrograms[depth ? 1 : 0]! : null;
     this.lightSet.clear();
     this.now = null;
     gl.bindVertexArray(this.vao);
@@ -161,11 +211,18 @@ export class Painter {
   }
   /** Sousední kusy počítají společnou hranu stejným výrazem, proto mezi nimi nevznikne spára. */
   piece(t: Tile, p: Piece, c: Camera, style: Style | null = null): void {
-    const gl = this.gl, q = this.pair[style ? 1 : 0];
+    const gl = this.gl, q = (this.night && t.lamps ? this.night : this.pair)[style ? 1 : 0];
     if (q !== this.now) { gl.useProgram(q.p); this.now = q; }
     const u = q.u;
     if (u.light) {
-      if (!this.lightSet.has(q)) { const { tone, weights } = this.lighting!; this.lightSet.add(q); gl.uniform3f(u.weights, weights[0]!, weights[1]!, weights[2]!); gl.uniform3f(u.sunTone, ...tone.sun); gl.uniform3f(u.skyTone, ...tone.sky); gl.uniform3f(u.groundTone, ...tone.ground); }
+      if (!this.lightSet.has(q)) { const { tone, weights } = this.lighting!; this.lightSet.add(q); gl.uniform3f(u.weights, weights[0]!, weights[1]!, weights[2]!); gl.uniform3f(u.sunTone, ...tone.sun); gl.uniform3f(u.skyTone, ...tone.sky); gl.uniform3f(u.groundTone, ...tone.ground); if (u.lamp) gl.uniform3fv(u.lamp, this.lamps!); }
+      if (u.part && t.lamps) {
+        const q = t.lamps;
+        gl.uniform3i(u.part, q.four ? 1 : 0, q.fifth ? 1 : 0, q.glow ? 1 : 0);
+        if (q.four) { gl.activeTexture(gl.TEXTURE4); gl.bindTexture(gl.TEXTURE_2D, q.four); }
+        if (q.fifth) { gl.activeTexture(gl.TEXTURE5); gl.bindTexture(gl.TEXTURE_2D, q.fifth); }
+        if (q.glow) { gl.activeTexture(gl.TEXTURE6); gl.bindTexture(gl.TEXTURE_2D, q.glow); }
+      }
       gl.activeTexture(gl.TEXTURE3); gl.bindTexture(gl.TEXTURE_2D, t.light);
     }
     if (style) {

@@ -35,6 +35,8 @@ export interface Manifest {
   objects?: Logical[];
   /** Denní cyklus (05D1a): barevný základ bez světla, normály povrchu a geometrie, která vrhá stíny. */
   sunlight?: { base: { path: string; bytes: number[] }; normals: { path: string; bytes: number[] }; casters: { path: string; step: number; vertices: number; triangles: number; box: [number, number][]; bytes: number; raw: number } };
+  /** Umělé osvětlení (05D1b): osvit pěti skupin a svítící plochy po dlaždicích (viz lamps.ts), neon a seznam zdrojů. */
+  lamps?: { path: string; bytes: number[]; present: string[][]; groups: { id: string; name: string; on: readonly number[]; off: readonly number[]; sources: number; tiles: number[]; bytes: number[] }[]; glow: { tiles: number[]; bytes: number[] }; halos: [number, number, number, number, number][]; neon: { path: string; corner: number[]; right: number[]; down: number[]; size: [number, number]; text: string; building: number } | null; sources: string };
   environment: Record<string, string>; timing: Record<string, number>; raw: Record<string, number>;
 }
 

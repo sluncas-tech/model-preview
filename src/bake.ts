@@ -7,6 +7,8 @@ import { decodeNormal, encodeNormal } from './mapa/normals';
 import { SUNRISE, SUNSET, shadowDir } from './mapa/sun';
 import { layPaving } from './paving';
 import { bakePaving } from './pavingBake';
+import { bakeLight, markGlow, neonLamp, planLamps, planNeon, type Emitter } from './lampBake';
+import { GLOW_STEPS } from './mapa/lamps';
 import { NOMINAL, Rig } from './rig';
 import { buildScene, type SceneId, type StreetModel } from './scene';
 import { FIXED_ZOOM } from './view';
@@ -23,7 +25,7 @@ const rig = new Rig(renderer, scene);
 const camera = new THREE.OrthographicCamera(-1, 1, 1, -1, 1, 400);
 camera.position.set(1, 1, 1).normalize().multiplyScalar(140);
 camera.lookAt(0, 0, 0);
-let origin: [number, number] = [0, 0];
+let origin: [number, number] = [0, 0], imageSize: [number, number] = [0, 0];
 
 // Three.js rozptyluje hranu stínu šumem podle polohy pixelu na plátně. Při pečení
 // se poloha počítá v celém obraze, aby šum přes hranice výřezů plynule pokračoval.
@@ -78,6 +80,11 @@ const NORMAL_PASS = ([[THREE.FrontSide, 0], [THREE.DoubleSide, 1], [THREE.Double
   vertexShader: 'out vec3 vN; void main(){ vN=mat3(modelMatrix)*normal; gl_Position=projectionMatrix*viewMatrix*modelMatrix*vec4(position,1.); }',
   fragmentShader: `precision highp float; in vec3 vN; out vec4 o; void main(){ vec3 n=normalize(vN); ${flip ? 'if(!gl_FrontFacing) n=-n;' : ''}
     n/=abs(n.x)+abs(n.y)+abs(n.z); vec2 q=n.y>=0.?n.xz:(1.-abs(n.zx))*vec2(n.x>=0.?1.:-1.,n.z>=0.?1.:-1.); o=vec4(floor((q*.5+.5)*254.+.5)/255.,0.,1.); }` }));
+/** Pátý průchod (iterace 05D1b): které pixely samy svítí, kolik a ve které skupině. Okno je dole světlejší. */
+const GLOW_PASS = [THREE.FrontSide, THREE.DoubleSide].map((side) => new THREE.ShaderMaterial({ glslVersion: THREE.GLSL3, side, toneMapped: false,
+  vertexShader: 'in vec3 glow; flat out vec2 vG; out float vH; void main(){ vG=glow.xy; vH=glow.z; gl_Position=projectionMatrix*viewMatrix*modelMatrix*vec4(position,1.); }',
+  fragmentShader: `precision highp float; flat in vec2 vG; in float vH; out vec4 o; void main(){ float s=vG.y*(.93-.22*vH); int v=vG.y<=0.?0:1+int(vG.x+.5)*${GLOW_STEPS}+clamp(int(s*${GLOW_STEPS - 1}.+.5),1,${GLOW_STEPS - 1}); o=vec4(float(v)/255.,0.,0.,1.); }` }));
+let emitters: Emitter[] = [];
 let tagged = false;
 function tagGeometry(group: THREE.Group): void {
   group.traverse((o) => {
@@ -254,6 +261,36 @@ const baker = {
       }
     });
   },
+  /** Umělé světlo: zdroje, osvit celého města v polovičním rozlišení a neon. */
+  async lamps() {
+    const t0 = performance.now(), g = model!.group, size = [imageSize[0], imageSize[1]] as const;
+    const neon = planNeon(model!, (p) => { const [u, v] = project(p.x, p.y, p.z), px = data(g, Math.round(u + origin[0]) - 2, Math.round(v + origin[1]) - 2, 4, 1, DEPTH_PASS), i = 2 * 16 + 8, D = range.lo.value + ((((px[i]! << 8) | px[i + 1]!) - 1) / 65534) * (range.hi.value - range.lo.value); return Math.abs(D - towards(p.x, p.y, p.z)) < 0.25; });
+    emitters = planLamps(model!, neon?.building ?? -1);
+    if (neon) emitters.push(neonLamp(neon, emitters.length + 1));
+    const r = bakeLight(renderer, model!, emitters, origin, size, (target, pick, x, y) => {
+      const z = FIXED_ZOOM, l = (x - origin[0]) / z, t = (origin[1] - y) / z, saved: [THREE.Mesh, THREE.Material | THREE.Material[], boolean][] = [], auto = renderer.shadowMap.enabled;
+      Object.assign(camera, { left: l, right: l + target.width / z, top: t, bottom: t - target.height / z });
+      camera.updateProjectionMatrix();
+      g.traverse((o) => { if (!(o instanceof THREE.Mesh)) return; const m = o.material as THREE.Material; saved.push([o, m, o.visible]); o.visible = !m.transparent; o.material = m.userData.kind === 'shop' && pick[3] ? pick[3] : m.userData.kind === 'leaf' ? pick[2]! : pick[m.side === THREE.DoubleSide ? 1 : 0]!; });
+      renderer.shadowMap.enabled = false; renderer.setRenderTarget(target); renderer.setClearColor(0, 0); renderer.clear(); renderer.render(g, camera);
+      renderer.setRenderTarget(null); renderer.shadowMap.enabled = auto;
+      for (const [o, m, v] of saved) { o.material = m; o.visible = v; }
+    });
+    const ms = performance.now() - t0;
+    await send('osvit?cast=4', r.four as Uint8Array<ArrayBuffer>);
+    await send('osvit?cast=1', r.fifth as Uint8Array<ArrayBuffer>);
+    if (neon) await send('bunka?id=neon', neon.pixels);
+    markGlow(model!, emitters);
+    const f = (v: readonly number[]) => v.map((q) => Math.round(q * 1000) / 1000);
+    return { w: r.w, h: r.h, maps: r.maps, ms, neon: neon && { corner: f(neon.corner), right: f(neon.right), down: f(neon.up), size: neon.size, text: neon.text, building: neon.building },
+      sources: emitters.map((e) => ({ id: e.id, kind: e.kind, group: e.group, position: f(e.position), normal: e.normal && f(e.normal), power: f([e.power])[0]!, reach: e.reach, building: e.building, halo: e.halo })), halos: emitters.filter((e) => e.halo).map((e) => [...f(e.bulb!.toArray()), e.halo, e.group]) };
+  },
+  /** Svítící plochy výřezu v plném rozlišení. */
+  async glow(x: number, y: number, size: number) {
+    const px = data(model!.group, x, y, size, 1, GLOW_PASS), out = new Uint16Array(size * size);
+    for (let r = 0; r < size; r++) for (let c = 0, i = (size - 1 - r) * size * 4, o = r * size; c < size; c++, i += 4, o++) out[o] = px[i]!;
+    await send(`svit?x=${x}&y=${y}&w=${size}&h=${size}`, new Uint8Array(out.buffer));
+  },
   ways: () => planWays(model!.district!),
   buildings: () => model!.district!.buildings ?? [],
   /** Vykreslí značky domů ve výřezu: vzorek ve středu pixelu jako u hloubky. */
@@ -294,7 +331,7 @@ const baker = {
       }
     });
     const e = extent(b);
-    origin = e.origin;
+    origin = e.origin; imageSize = e.size;
     // Rezerva pro pohyblivé objekty, které mohou být blíž než nejbližší kus města.
     range.lo.value = Math.floor(near) - 1; range.hi.value = Math.ceil(far) + 4;
     const t4 = performance.now();

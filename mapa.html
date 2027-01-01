@@ -17,6 +17,7 @@
       <details id="tests">
         <summary>Testy</summary>
         <button id="test">Toto nastavení (1 min)</button>
+        <button id="compareLamps">Umělé osvětlení (11 min)</button>
         <button id="compareSun">Denní cyklus a stíny (10 min)</button>
         <button id="comparePick">Výběr a rodiny, A a B (6 min)</button>
         <button id="compare">Srovnání A a B (3 min)</button>
@@ -32,6 +33,11 @@
       <div><button id="play">Spustit</button><select id="day" aria-label="Rychlost dne"><option value="60">den za 1 min</option><option value="240">den za 4 min</option><option value="1440">den za 24 min</option></select></div>
       <div><label><input type="checkbox" id="shadows" checked /> Stíny</label><label><input type="checkbox" id="update" checked /> Přepočet</label></div>
     </section>
+    <details id="lamps" hidden>
+      <summary>Umělá světla</summary>
+      <div><label><input type="checkbox" id="lampsOn" checked /> Svítí</label><label><input type="checkbox" id="auto" checked /> Podle času</label></div>
+      <div id="sliders"></div>
+    </details>
     <section id="pick" aria-label="Výběr objektu">
       <p><strong id="picked" role="status"></strong><span id="where"></span></p>
       <div id="families" role="group" aria-label="Testovací rodina" hidden></div>

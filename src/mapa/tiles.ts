@@ -3,6 +3,7 @@ import { DEPTH_BYTES, LIGHT_BYTES, NORMAL_BYTES, Painter, TEXTURE_BYTES, type Ti
 import { ID_BYTES, idAt, unpackIds, type IdTile } from './ids.ts';
 import type { Marks } from './marks.ts';
 import { TILE, compose, exists, keyOf, plan, visible, type Camera, type Key, type Manifest, type TileId } from './grid.ts';
+import type { Lamplight } from './lamplight.ts';
 import { unpackNormals } from './normals.ts';
 import type { Sunlight } from './sunlight.ts';
 import { inflate } from './unpacker.ts';
@@ -30,6 +31,8 @@ export class TileMap {
   normalBytes = 0;
   /** Denní cyklus; null = původní upečený obraz. */
   private sun: Sunlight | null = null;
+  /** Umělé osvětlení; pracuje jen s denním cyklem. */
+  lamps: Lamplight | null = null;
   /** Zvýraznění, které se do obrazu domů přimíchá. */
   marks: Marks | null = null;
   peakBitmaps = 0;
@@ -88,6 +91,8 @@ export class TileMap {
       this.cache.each((tile, k) => { if (!seen.has(k)) { const [level, i, j] = k.split('/').map(Number) as [number, number, number]; list.push({ id: { level, i, j }, tile, needed: false }); } });
       this.sun.refresh(list);
       this.sun.apply(this.painter);
+      const L = this.lamps;
+      if (L) { L.frame(performance.now(), this.sun.hour, this.sun.rate, this.painter, list, [...this.needed].every((k) => this.cache.has(k))); this.painter.lamps = L.active ? L.colours : null; } else this.painter.lamps = null;
     }
     this.composing?.();
     this.last = { level, need: need.length, ...this.compose(c, need, this.marks, this.sun) };
@@ -100,9 +105,12 @@ export class TileMap {
     this.painter.begin(c, this.deep, !!sun);
     let missing = 0, coarse = 0, drawn = 0;
     // Dlaždice bez platného světla se neukáže; zastoupí ji jiná úroveň jako při načítání.
-    const has = (t: TileId) => { const k = keyOf(t); return this.cache.has(k) && (!sun || sun.shows(this.cache.get(k)!)); };
+    const sunny = (t: TileId) => { const k = keyOf(t); return this.cache.has(k) && (!sun || sun.shows(this.cache.get(k)!)); }, L = sun ? this.lamps : null;
+    const has = L?.active ? (t: TileId) => sunny(t) && L.shows(this.cache.get(keyOf(t))!, t) : sunny;
     for (const t of need) {
-      const r = compose(this.m, t, has);
+      let r = compose(this.m, t, has);
+      // Raději na okamžik bez lamp než díra v obraze.
+      if (r.missing && has !== sunny) r = compose(this.m, t, sunny);
       missing += r.missing;
       if (!r.exact && r.missing === 0) coarse++;
       for (const p of r.pieces) { const q = this.cache.get(keyOf(p.from))!; this.painter.piece(q, p, c, marks?.style(q.ids)); drawn++; }
@@ -156,5 +164,5 @@ export class TileMap {
     this.changed();
   }
   /** Je celý výřez v cílovém rozlišení? */
-  get complete(): boolean { return [...this.needed].every((k) => this.cache.has(k) && (!this.sun || this.sun.shows(this.cache.get(k)!))); }
+  get complete(): boolean { return [...this.needed].every((k) => this.cache.has(k) && (!this.sun || this.sun.shows(this.cache.get(k)!))) && (!this.sun || !this.lamps || this.lamps.settled([...this.needed].map((k) => { const [level, i, j] = k.split('/').map(Number) as [number, number, number]; return { id: { level, i, j }, tile: this.cache.get(k)! }; }))); }
 }

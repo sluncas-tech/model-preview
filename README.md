@@ -67,6 +67,8 @@ Scéna, seed, materiály i noční režim jsou v adrese, například `?scena=ctv
 | `tests/` | technické testy (`npm test`) |
 | `src/mapa/models.ts`, `traffic.ts`, `actorShader.ts` | iterace 05B: modely, pohyb a shader objektů, společné pro 2D i 3D |
 | `src/mapa/objects.ts`, `occluder.ts`, `depth.ts` | iterace 05B: kreslení objektů ve 2D, metoda B a kodek hloubky metody A |
+| `src/lampBake.ts` | iterace 05D1b: zdroje z generátoru, rozdělení do skupin, osvit se zákryty a neon |
+| `src/mapa/lamps.ts`, `lamplight.ts` | iterace 05D1b: skupiny, jejich časy a formát dlaždic; načítání, záře a neon v klientovi |
 | `src/mapa/sun.ts`, `states.ts` | iterace 05D1a: dráha slunce, tónování a rozvrh stínových stavů, bez závislostí |
 | `src/mapa/sunlight.ts`, `normals.ts` | iterace 05D1a: mapy stínů, přepočet světla po dlaždicích, zápis normál |
 | `src/mapa/ids.ts`, `marks.ts`, `picker.ts` | iterace 05C: identifikační mapa, barvy označení, výběr podle viditelnosti |
@@ -174,7 +176,7 @@ npm run mapa                      # server, vypíše adresy pro počítač i tel
 - **Počítač:** `http://localhost:4180/mapa.html`, 3D reference je na `http://localhost:4180/`.
 - **Telefon:** musí být ve stejné síti. Otevřete adresu, kterou `npm run mapa` vypíše u řádku „z telefonu“. Při prvním spuštění Windows nabídne povolení Node.js ve firewallu, stačí soukromá síť.
 - Sady zná i `npm run dev` a `npm run preview`. Server spuštěný před stažením iterace 05A je nutné spustit znovu.
-- **Sady** se ukládají do `../model-preview-podklady/iterace-05d1a/sady`, mimo repozitář. Jinou složku určí `--sady <cesta>` nebo proměnná `SADY`, u obou příkazů stejně.
+- **Sady** se ukládají do `../model-preview-podklady/iterace-05d1b/sady`, mimo repozitář. Jinou složku určí `--sady <cesta>` nebo proměnná `SADY`, u obou příkazů stejně.
 - **Prohlížeč pro pečení** je nainstalovaný Chrome nebo Edge. Jiný určí `--prohlizec <cesta>`. Všechny volby vypíše `npm run bake -- --help`.
 
 Adresa 2D prohlížeče bere `sada`, `u`, `v` (střed pohledu), `m` (px/m), `cache` (strop v MB) a `holy=1` (bez ovládání). Parametry `u`, `v`, `m` a `holy` zná i 3D náhled, takže lze otevřít přesně stejný výřez.
@@ -318,6 +320,43 @@ Tónování je v tabulce `KEYS` v `src/mapa/sun.ts`, hustota stavů ve funkci `a
 
 Nabídka „Testy“, položka „Denní cyklus a stíny“: devět běhů na stejné trase s vybraným domem a rodinami. Srovnává původní obraz, stojící čas, den za minutu a den bez stínů, v metodách A a B. Výsledek odděluje snímky s mapou stínů, s přepočtem dlaždic a bez přepočtu, k tomu uvádí překlad programů, první stav a paměť. Dosavadní testy běží nad původním obrazem, aby šly porovnat se staršími iteracemi.
 
+## Umělé osvětlení (iterace 05D1b)
+
+![Postupné rozsvěcování od soumraku do svítání](docs/iterace-05d1b/01-vecer-collina-1934.jpg)
+
+S denním cyklem se večer postupně rozsvítí pět skupin světel a ráno zhasnou. Panel „Umělá světla“ má hlavní vypínač, řízení podle času a posuvník pro každou skupinu a pro neon. Jakmile pohnete posuvníkem, přejdou světla na ruční řízení. Stíny, tónování, výběr, rodiny i metody A a B zůstaly z předchozích iterací a bez světel vychází obraz pixel po pixelu stejně.
+
+| Skupina | Co v ní svítí | Náběh | Útlum |
+|---|---|---|---|
+| Výlohy a první okna | obchody a asi třetina oken | 17.54–18.42 | 22.24–23.12 |
+| Další okna | většina zbylých oken | 18.36–19.36 | 23.12–0.12 |
+| Pouliční lampy | lampy, lucerny u dveří, hodiny | 19.00–19.30 | 4.42–5.18 |
+| Večerní podniky | podnik s neonem, trattorie | 19.30–20.18 | 1.00–1.48 |
+| Pozdní světla | zbylá okna a kostel | 20.36–21.36 | 3.00–4.12 |
+
+Časy a barvy skupin jsou v tabulce `GROUPS` v `src/mapa/lamps.ts`, jas a dosah zdrojů v `src/lampBake.ts`.
+
+### Co se peče
+
+- **Zdroje** jsou svítící materiály generátoru: skla oken, výlohy, žárovky lamp. Generátor je jen zapíše, scéna se nemění. Rozdělení do skupin závisí jen na poloze a druhu zdroje, je tedy pro daný seed stálé.
+- **Osvit:** kolem každého zdroje se vykreslí, co ho zakrývá (domy, terén, sloupek lampy, markýza), a z toho světlo na všech viditelných plochách. Ukládá se jen síla světla na skupinu, 8 bitů. Barvu má skupina jednu. Kresbu povrchu doplní až barevný základ, proto stačí poloviční rozlišení.
+- **Svítící plochy** mají vlastní masku v plném rozlišení, aby rámy oken zůstaly ostré.
+- **Neon** je nápis jednoho podniku ve čtvrti, převzatý z jeho cedule. Má vlastní intenzitu a občas problikne. Okolí se při tom nepřepočítává.
+- Dlaždice má jeden soubor `svetla/{px}/{i}_{j}.bin` a v něm jen skupiny, které do ní svítí. Dlaždice bez světla soubor nemá.
+- `zdroje.json` popisuje všechny zdroje a skupiny: polohu, směr, sílu, dosah a časy. Je připravený pro pozdější osvětlení chodců a vozidel, prohlížeč ho zatím nečte.
+
+### Jak to běží
+
+Světlo skupin se v lineárním prostoru přičte k obloze a slunci, vynásobí barvou povrchu a teprve pak se tónuje. Rozsvícení mění jen pět čísel. Záři lamp a neon kreslí klient zvlášť, po chodcích a vozidlech a s hloubkovým testem, takže je správně zakryjí. Chodci a vozidla sami mají dál jen společné tónování.
+
+Data se načítají 8 sekund nebo půl hodiny herního času před prvním rozsvícením, nejvýš jedna dlaždice za snímek. Když se opozdí, světla počkají a pak se rozjasní najednou. Po rozednění se grafická paměť uvolní a další večer se data vezmou z cache prohlížeče. Programy pro noc se překládají na pozadí.
+
+Parametry adresy: `svetla=0`, `skupiny=1,0.5,0,0,0,0` (pět skupin a neon). 3D reference při večerní hodině také rozsvítí své lampy a okna: `index.html?hodina=22`. Její lampy ale nemají zákryty, světlo proto prosvítá za domy.
+
+### Test
+
+Nabídka „Testy“, položka „Umělé osvětlení“: deset běhů na stejné trase s vybraným domem a rodinami. Srovnává plnou noc a večer za minutu se světly a bez nich. Výsledek zvlášť uvádí snímky s nahráním dlaždice, snímky při rozsvěcování, přenos a paměť. Ostatní testy běží bez umělých světel, aby šly porovnat se staršími iteracemi.
+
 ## Známá omezení
 
 - Schéma obou čtvrtí je pevné. Seed mění rozměry, tvar os a parcely, ne počet a propojení ulic.
@@ -334,6 +373,8 @@ Nabídka „Testy“, položka „Denní cyklus a stíny“: devět běhů na st
 - Zaparkovaná auta jsou součástí statické scény, proto jsou i v předpečeném obraze.
 - Průjezd domem je v modelu zezadu zazděný: otvor se do zkosené zadní zdi nevejde. Chodci v něm proto jen zajdou pod dům a vrátí se.
 - U seedu `roma` stojí kostel přes schodiště Gradonata. Trasa chodců je tam rozdělená na dva úseky.
+- Umělé světlo skupiny má jednu barvu a v detailu 36 px/m je o něco měkčí než kresba, protože má poloviční rozlišení.
+- Kdo jde pod lampou, zůstává tmavý: místní osvětlení chodců a vozidel je až další etapa.
 - Denní cyklus: tenké sloupky lamp a mříže vrhají při mapě stínů 2048 slabší stín než ve 3D, přesnější je `mapa=4096`. Odlesky na skle a kovu v něm chybí.
 - Při dni za minutu a nízkém slunci se dlouhé stíny posouvají o metry, prolnutí je tam vidět jako rozostření.
 - Ze statické scény lze vybrat jen domy a kostel, ne zaparkovaná auta, stánky nebo kašnu.

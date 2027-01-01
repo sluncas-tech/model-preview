@@ -11,6 +11,19 @@ export function program(gl: WebGL2RenderingContext, vs: string, fs: string, attr
   if (!gl.getProgramParameter(p, gl.LINK_STATUS) && !gl.isContextLost()) throw new Error(gl.getProgramInfoLog(p) ?? 'program');
   return p;
 }
+/** Program zadaný k překladu bez čekání. `ready` se neptá na výsledek, dokud by kvůli němu prohlížeč stál. */
+export interface Pending { p: WebGLProgram; ready(): boolean; /** Ověří výsledek; při chybě shaderu vyhodí výjimku. */ check(): void }
+export function linked(gl: WebGL2RenderingContext, vs: string, fs: string, attributes: readonly string[] = []): Pending {
+  const p = gl.createProgram()!, ext = gl.getExtension('KHR_parallel_shader_compile') as { COMPLETION_STATUS_KHR: number } | null, parts: WebGLShader[] = [];
+  for (const [t, s] of [[gl.VERTEX_SHADER, vs], [gl.FRAGMENT_SHADER, fs]] as const) { const q = gl.createShader(t)!; gl.shaderSource(q, `#version 300 es\n${s}`); gl.compileShader(q); gl.attachShader(p, q); parts.push(q); }
+  attributes.forEach((a, i) => gl.bindAttribLocation(p, i, a));
+  gl.linkProgram(p);
+  let done = false;
+  return {
+    p, ready: () => (done ||= !ext || gl.isContextLost() || !!gl.getProgramParameter(p, ext.COMPLETION_STATUS_KHR)),
+    check() { if (!gl.getProgramParameter(p, gl.LINK_STATUS) && !gl.isContextLost()) throw new Error(parts.map((q) => gl.getShaderInfoLog(q)).join('') || gl.getProgramInfoLog(p) || 'program'); },
+  };
+}
 export const uniforms = <K extends string>(gl: WebGL2RenderingContext, p: WebGLProgram, names: readonly K[]) => Object.fromEntries(names.map((n) => [n, gl.getUniformLocation(p, n)])) as Record<K, WebGLUniformLocation | null>;
 
 /**

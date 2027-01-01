@@ -7,6 +7,7 @@ import { formatReport, measureNight } from './diagnostics';
 import { Materials, type MaterialMode } from './materials';
 import { JOINT_SHARE, NOMINAL, Rig, STONE_SCALE } from './rig';
 import { SceneActors } from './actors';
+import { GROUPS, intensityAt } from './mapa/lamps';
 import { environment, runRoute } from './mapa/route';
 import { LOADS, populate } from './mapa/traffic';
 import { planWays } from './ways';
@@ -79,7 +80,12 @@ function applyLight(redraw = true): void {
   model?.materials.setNight(night);
   rig.setNight(night);
   // Srovnání s denním cyklem 2D klienta; parametr `hodina` má přednost před dnem a nocí.
-  if (hour !== null && model) { const l = rig.setHour(hour, model); if (actors) actors.lighting = l; }
+  if (hour !== null && model) {
+    const l = rig.setHour(hour, model), dark = intensityAt(GROUPS[2]!, hour) > 0.5;
+    if (actors) actors.lighting = l;
+    // Umělá světla 3D scény: lampy bez zákrytu a svítící materiály, obojí najednou.
+    model.materials.setNight(dark); night = dark;
+  }
   // Ve dne se světla vypnou úplně, aby je shader nepočítal.
   lamps.forEach((l) => (l.visible = night));
   if (redraw) draw();

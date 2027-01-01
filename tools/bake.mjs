@@ -10,8 +10,9 @@ import sharp from 'sharp';
 import { GUTTER, LEVELS, PX_PER_M, TILE, levelSize } from '../src/mapa/grid.ts';
 import { packDepth } from '../src/mapa/depth.ts';
 import { packIds } from '../src/mapa/ids.ts';
+import { GROUPS, packLamps } from '../src/mapa/lamps.ts';
 import { packNormals } from '../src/mapa/normals.ts';
-import { DepthLevel, RawLevel, reduce, reduceDepth, reduceIds, reduceNormals, tileImage } from './pyramid.mjs';
+import { DepthLevel, RawLevel, reduce, Field, reduceDepth, reduceGlow, reduceIds, reduceNormals, tileImage } from './pyramid.mjs';
 import { ROOT, SETS, listen, option } from './server.mjs';
 
 if (process.argv.includes('--help')) {
@@ -51,18 +52,21 @@ const target = join(sets, id), temp = join(sets, `.${id}.tmp`);
 await rm(temp, { recursive: true, force: true });
 await mkdir(temp, { recursive: true });
 
-let baseTop = null, normalTop;
+let baseTop = null, normalTop, glowTop;
+const field = {};
 let top, probe = null, depthTop, depthProbe = null, tagTop;
 const cellFiles = new Map();
 const { server, port } = await listen({ sets, extra: (req, res, next) => {
   const url = new URL(req.url, 'http://x');
   if (url.pathname.startsWith('/vzorek/')) { const b = samples.get(url.pathname.slice(8)); res.statusCode = b ? 200 : 404; res.end(b); return; }
-  if (req.method !== 'POST' || !['/peceni/vyrez', '/peceni/hloubka', '/peceni/bunka', '/peceni/znacky', '/peceni/normaly'].includes(url.pathname)) return next();
+  if (req.method !== 'POST' || !['/peceni/vyrez', '/peceni/hloubka', '/peceni/bunka', '/peceni/znacky', '/peceni/normaly', '/peceni/osvit', '/peceni/svit'].includes(url.pathname)) return next();
   const [x, y, w, h] = ['x', 'y', 'w', 'h'].map((k) => Number(url.searchParams.get(k))), parts = [];
   req.on('data', (d) => parts.push(d)).on('end', () => {
     const px = Buffer.concat(parts);
     if (url.pathname === '/peceni/bunka') { cellFiles.set(url.searchParams.get('id'), px); res.end(); return; }
     if (url.pathname === '/peceni/znacky') { tagTop.write(x, y, w, h, new Uint16Array(px.buffer.slice(px.byteOffset, px.byteOffset + px.length))); res.end(); return; }
+    if (url.pathname === '/peceni/osvit') { field[url.searchParams.get('cast')] = px; res.end(); return; }
+    if (url.pathname === '/peceni/svit') { glowTop.write(x, y, w, h, new Uint16Array(px.buffer.slice(px.byteOffset, px.byteOffset + px.length))); res.end(); return; }
     if (url.pathname === '/peceni/normaly') { normalTop.write(x, y, w, h, new Uint16Array(px.buffer.slice(px.byteOffset, px.byteOffset + px.length))); res.end(); return; }
     if (url.pathname === '/peceni/hloubka') {
       const v = new Uint16Array(px.buffer.slice(px.byteOffset, px.byteOffset + px.length));
@@ -223,7 +227,7 @@ try {
   }
 
   // ── Denní cyklus (iterace 05D1a): základ bez světla, normály a vrhače stínů ──
-  let sunlight;
+  let sunlight, lamps;
   if (!process.argv.includes('--bez-zakryti')) {
     normalTop = new DepthLevel(...info.size);
     await timed('normalyVykresleni', async () => { for (const [x, y] of chunks) await page.evaluate(([x, y, s]) => window.baker.normals(x, y, s), [x, y, step]); });
@@ -238,6 +242,33 @@ try {
     }
     const STEP = 0.002, casters = await timed('vrhaceExport', () => page.evaluate(([a, b, c]) => window.baker.casters(a, b, c), [28, 4096, STEP])), rawCasters = cellFiles.get('vrhace'), packed = deflateRawSync(rawCasters, { level: 9 });
     await writeFile(join(temp, 'vrhace.bin'), packed);
+
+    // ── Umělé osvětlení (iterace 05D1b): osvit pěti skupin a svítící plochy ──
+    const lit = await timed('svetlaVypocet', () => page.evaluate('baker.lamps()'));
+    glowTop = new DepthLevel(...info.size);
+    await timed('svitVykresleni', async () => { for (const [x, y] of chunks) await page.evaluate(([x, y, s]) => window.baker.glow(x, y, s), [x, y, step]); });
+    let fields = GROUPS.map((_, g) => { const v = new Uint8Array(lit.w * lit.h); if (g < 4) for (let i = 0; i < v.length; i++) v[i] = field[4][4 * i + g]; else v.set(field[1]); return new Field(lit.w, lit.h, v); }), glow = glowTop;
+    const stat = () => ({ tiles: [], bytes: [] }), groups = GROUPS.map((g, k) => ({ id: g.id, name: g.name, on: g.on, off: g.off, sources: lit.sources.filter((q) => q.group === k).length, ...stat() })), shine = stat(), totals = [], filled = [];
+    for (const [l, L] of levels.entries()) {
+      if (l) await timed('svetlaZmenseni', async () => { fields = fields.map((f) => f.halve()); glow = reduceGlow(glow); });
+      const dir = join(temp, 'svetla', String(L.px)), rows = Array.from({ length: L.rows }, () => Array(L.cols).fill('0')), files = [];
+      await mkdir(dir, { recursive: true });
+      for (const q of [...groups, shine]) { q.tiles.push(0); q.bytes.push(0); }
+      await timed('svetlaKomprese', async () => { for (let j = 0; j < L.rows; j++) for (let i = 0; i < L.cols; i++) if (L.present[j][i] === '1') {
+        const parts = fields.map((f) => f.tile(i, j)), t = glow.tile(i, j), mask = t ? Uint8Array.from(t) : null, body = packLamps(parts, mask);
+        if (!body) continue;
+        rows[j][i] = '1'; files.push([`${i}_${j}`, deflateRawSync(body, { level: 9 })]);
+        // Velikost jednotlivých skupin: každá zabalená sama, aby šly porovnat.
+        for (let g = 0; g <= GROUPS.length; g++) if (body[0] & (1 << g)) { const q = groups[g] ?? shine; q.tiles[l]++; q.bytes[l] += deflateRawSync(packLamps(parts.map((f, k) => (k === g ? f : null)), g === GROUPS.length ? mask : null), { level: 9 }).length; }
+      } });
+      await timed('svetlaZapis', () => pool(files, 8, ([n, b]) => writeFile(join(dir, `${n}.bin`), b)));
+      totals.push(files.reduce((s, [, b]) => s + b.length, 0)); filled.push(rows.map((r) => r.join('')));
+    }
+    if (lit.neon) await writeFile(join(temp, 'neon.bin'), deflateRawSync(cellFiles.get('neon'), { level: 9 }));
+    // Podklad pro pozdější místní světlo pohyblivých objektů: kdo, odkud a jak silně svítí.
+    await writeFile(join(temp, 'zdroje.json'), JSON.stringify({ jednotky: 'metry; power je osvit ve vzdálenosti 1 m ve stejných jednotkách jako slunce; útlum d^-1.8 · (1 - (d/reach)^4)^2', skupiny: GROUPS, zdroje: lit.sources }, null, 1));
+    lamps = { lamps: { path: 'svetla/{px}/{i}_{j}.bin', bytes: totals, present: filled, groups, glow: shine, halos: lit.halos, neon: lit.neon && { path: 'neon.bin', ...lit.neon }, sources: 'zdroje.json' } };
+    console.log(`Umělé světlo: ${lit.sources.length} zdrojů (${groups.map((g) => g.sources).join(' + ')}), ${lit.maps} map zákrytu za ${(lit.ms / 1000).toFixed(1)} s, ${totals.map((b) => (b / 1024).toFixed(0)).join(' + ')} kB, neon: ${lit.neon?.text ?? 'žádný'}`);
 
     baseTop = new RawLevel(...info.size);
     await page.evaluate('baker.prepareBase()');
@@ -277,12 +308,12 @@ try {
   }
   ms.celkem = performance.now() - began;
   const round = (o) => Object.fromEntries(Object.entries(o).map(([k, v]) => [k, Math.round(v)]));
-  const build = createHash('sha1').update(JSON.stringify([info.fingerprint, stone, joint, info.environment.gpu, levels.map((l) => l.bytes), hiding?.depth.bytes, hiding?.geometry.bytes, identity?.ids.bytes, sunlight?.sunlight.base.bytes, sunlight?.sunlight.normals.bytes, sunlight?.sunlight.casters.bytes])).digest('hex').slice(0, 10);
+  const build = createHash('sha1').update(JSON.stringify([info.fingerprint, stone, joint, info.environment.gpu, levels.map((l) => l.bytes), hiding?.depth.bytes, hiding?.geometry.bytes, identity?.ids.bytes, sunlight?.sunlight.base.bytes, sunlight?.sunlight.normals.bytes, sunlight?.sunlight.casters.bytes, lamps?.lamps.bytes])).digest('hex').slice(0, 10);
   const manifest = {
     version: 1, id, build, scene: 'nepravidelna', seed, fingerprint: info.fingerprint,
     material: { mode: 'D', stone, joint }, light: 'den',
     projection: { kind: 'isometric', pxPerMetre: PX_PER_M, u: '(x - z) * 36 * cos(30°)', v: '(x + z) * 18 - y * 36' },
-    origin: info.origin, size: info.size, tile: TILE, gutter: GUTTER, format, path: `{px}/{i}_{j}.${format}`, levels, ...hiding, ...identity, ...sunlight,
+    origin: info.origin, size: info.size, tile: TILE, gutter: GUTTER, format, path: `{px}/{i}_{j}.${format}`, levels, ...hiding, ...identity, ...sunlight, ...lamps,
     environment: info.environment, timing: { ...round(ms), ...Object.fromEntries(Object.entries(info.timing).map(([k, v]) => [`priprava.${k}`, Math.round(v)])) },
     raw: { trojuhelniku: info.triangles, mapaStinu: info.shadowMap, surovychBajtu: levels.reduce((s, l) => s + l.w * l.h * 4, 0), navaznostNejvetsiRozdil: check.nejvic, navaznostOdlisnychPixelu: Math.round(check.podil * step * step), vyrez: step },
   };
