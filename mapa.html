@@ -13,20 +13,31 @@
       <div role="group" aria-label="Měřítko"><button data-zoom="9">9</button><button data-zoom="10.3">10,3</button><button data-zoom="18">18</button><button data-zoom="36">36 px/m</button></div>
       <select id="method" aria-label="Zakrývání"><option value="A">A: hloubka dlaždic</option><option value="B">B: pomocná geometrie</option><option value="0">bez zakrývání</option></select>
       <select id="load" aria-label="Zátěž: chodci a vozidla"><option value="0-0">bez objektů</option><option value="25-10">25 + 10</option><option value="100-30">100 + 30</option><option value="200-60">200 + 60</option></select>
+      <select id="light" aria-label="Osvětlení"><option value="cyklus">denní cyklus</option><option value="puvodni">původní obraz</option></select>
       <details id="tests">
         <summary>Testy</summary>
         <button id="test">Toto nastavení (1 min)</button>
+        <button id="compareSun">Denní cyklus a stíny (10 min)</button>
         <button id="comparePick">Výběr a rodiny, A a B (6 min)</button>
         <button id="compare">Srovnání A a B (3 min)</button>
         <button id="compareAll">Všechny zátěže (9 min)</button>
       </details>
+      <button id="panels" aria-controls="dock" aria-expanded="true">Skrýt panely</button>
     </header>
     <p id="status" role="status"></p>
+    <div id="dock">
+    <section id="sun" aria-label="Denní cyklus" hidden>
+      <p><strong id="clock"></strong><span id="angles"></span></p>
+      <input type="range" id="hour" min="0" max="1439" step="1" aria-label="Denní doba" />
+      <div><button id="play">Spustit</button><select id="day" aria-label="Rychlost dne"><option value="60">den za 1 min</option><option value="240">den za 4 min</option><option value="1440">den za 24 min</option></select></div>
+      <div><label><input type="checkbox" id="shadows" checked /> Stíny</label><label><input type="checkbox" id="update" checked /> Přepočet</label></div>
+    </section>
     <section id="pick" aria-label="Výběr objektu">
       <p><strong id="picked" role="status"></strong><span id="where"></span></p>
       <div id="families" role="group" aria-label="Testovací rodina" hidden></div>
       <div id="tools"><button id="several">Označit více domů</button><label><input type="checkbox" id="glow" checked /> Zvýraznění</label></div>
     </section>
+    </div>
     <section id="result" hidden>
       <pre id="report"></pre>
       <div><button id="save">Stáhnout JSON</button><button id="copy">Kopírovat</button><button id="close">Zavřít</button><span id="copied" role="status"></span></div>

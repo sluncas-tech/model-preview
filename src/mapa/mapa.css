@@ -23,13 +23,19 @@ button:disabled, select:disabled { opacity: 0.5; cursor: default; }
 #result { position: fixed; inset: auto 10px max(10px, env(safe-area-inset-bottom)); max-width: 620px; max-height: 75vh; overflow: auto; padding: 12px; border: 1px solid var(--line); border-radius: 6px; background: var(--paper); }
 #result pre { margin: 0 0 10px; white-space: pre-wrap; font: 12px/1.45 ui-monospace, Consolas, monospace; }
 #result div { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
-#pick { position: fixed; left: 10px; bottom: calc(max(10px, env(safe-area-inset-bottom)) + 52px); max-width: calc(100vw - 20px); display: grid; gap: 8px; padding: 9px 11px; border: 1px solid var(--line); border-radius: 6px; background: var(--paper); }
-#pick p { display: flex; flex-wrap: wrap; gap: 0 8px; margin: 0; }
-#pick div { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; }
-#pick label { display: flex; align-items: center; gap: 6px; min-height: 40px; cursor: pointer; }
-#pick input { width: 18px; height: 18px; accent-color: var(--accent); }
+#dock { position: fixed; left: 10px; bottom: calc(max(10px, env(safe-area-inset-bottom)) + 52px); max-width: calc(100vw - 20px); display: grid; justify-items: start; gap: 8px; pointer-events: none; }
+#dock > * { pointer-events: auto; }
+#pick, #sun { display: grid; gap: 8px; padding: 9px 11px; border: 1px solid var(--line); border-radius: 6px; background: var(--paper); }
+#pick p, #sun p { display: flex; flex-wrap: wrap; gap: 0 8px; margin: 0; }
+#pick div, #sun div { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; }
+#pick label, #sun label { display: flex; align-items: center; gap: 6px; min-height: 40px; cursor: pointer; }
+#dock input[type=checkbox] { width: 18px; height: 18px; accent-color: var(--accent); }
+#sun { width: 300px; max-width: 100%; }
+#clock { min-width: 3.2em; }
+#clock, #angles { font-variant-numeric: tabular-nums; }
+#hour { width: 100%; min-height: 32px; margin: 0; accent-color: var(--accent); }
 #pick.off div { display: none; }
 #families button { width: 40px; padding: 0; background: var(--family, linear-gradient(to top right, #0000 48%, var(--accent) 48% 52%, #0000 52%)); }
 #families button[aria-pressed="true"] { border-color: var(--ink); box-shadow: 0 0 0 2px var(--paper) inset, 0 0 0 1px var(--ink); }
-body.bare #bar, body.bare #status, body.bare #pick, body.bare #result { display: none; }
+body.bare #bar, body.bare #status, body.bare #dock, body.bare #result { display: none; }
 [hidden] { display: none !important; }

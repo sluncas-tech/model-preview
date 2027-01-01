@@ -19,7 +19,7 @@ test('2D stránka nenačítá nic z 3D části', { skip: !existsSync(dist) && 'c
     assert.ok(!/BufferGeometry|WebGLRenderer|MeshStandard|shadowMap|textures\/|OrbitControls/.test(s), `${f} obsahuje 3D kód`);
     if (f.endsWith('.js')) for (const q of s.matchAll(/["']\.\/([\w.-]+\.js)["']/g)) queue.push(`assets/${q[1]}`);
   }
-  assert.ok(seen.size >= 2 && bytes < 80_000, `${seen.size} souborů, ${bytes} B`);
+  assert.ok(seen.size >= 2 && bytes < 110_000, `${seen.size} souborů, ${bytes} B`);
 });
 test('zdrojové soubory 2D prohlížeče nedovážejí nic mimo svou složku', () => {
   const dir = join(ROOT, 'src', 'mapa');

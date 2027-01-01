@@ -1,8 +1,10 @@
 import { Lru } from './cache.ts';
-import { DEPTH_BYTES, Painter, TEXTURE_BYTES, type Tile } from './draw.ts';
+import { DEPTH_BYTES, LIGHT_BYTES, NORMAL_BYTES, Painter, TEXTURE_BYTES, type Tile } from './draw.ts';
 import { ID_BYTES, idAt, unpackIds, type IdTile } from './ids.ts';
 import type { Marks } from './marks.ts';
 import { TILE, compose, exists, keyOf, plan, visible, type Camera, type Key, type Manifest, type TileId } from './grid.ts';
+import { unpackNormals } from './normals.ts';
+import type { Sunlight } from './sunlight.ts';
 import { inflate } from './unpacker.ts';
 
 const PARALLEL = 6;
@@ -12,7 +14,7 @@ const UPLOADS_PER_FRAME = 2;
 export class TileMap {
   readonly cache: Lru<Tile>;
   private loading = new Map<Key, AbortController>();
-  private ready = new Map<Key, { image: ImageBitmap; depth: Uint16Array | null; ids: IdTile | null }>();
+  private ready = new Map<Key, { image: ImageBitmap; depth: Uint16Array | null; ids: IdTile | null; normals: Uint8Array | null }>();
   /** Metoda A: s každým obrazem se načte i jeho hloubka. */
   private deep = false;
   private failed = new Map<Key, { tries: number; at: number }>();
@@ -25,6 +27,9 @@ export class TileMap {
   bytes = 0;
   depthBytes = 0;
   idBytes = 0;
+  normalBytes = 0;
+  /** Denní cyklus; null = původní upečený obraz. */
+  private sun: Sunlight | null = null;
   /** Zvýraznění, které se do obrazu domů přimíchá. */
   marks: Marks | null = null;
   peakBitmaps = 0;
@@ -44,7 +49,10 @@ export class TileMap {
   /** Přepnutí metody zahodí dlaždice: obraz a hloubka se drží vždy spolu. */
   set depth(on: boolean) { if (on !== this.deep) { this.clear(); this.painter.drain(); this.deep = on; } }
   get depth(): boolean { return this.deep; }
-  get tileBytes(): number { return TEXTURE_BYTES + (this.deep ? DEPTH_BYTES : 0); }
+  /** Denní cyklus má jiný obraz a ke každé dlaždici potřebuje hloubku a normály, i v metodě B. */
+  set daylight(s: Sunlight | null) { if (s !== this.sun) { this.clear(); this.painter.drain(); this.sun = s; } }
+  get daylight(): Sunlight | null { return this.sun; }
+  get tileBytes(): number { return TEXTURE_BYTES + (this.deep || this.sun ? DEPTH_BYTES : 0) + (this.sun ? NORMAL_BYTES + LIGHT_BYTES : 0); }
   get textureBytes(): number { return this.cache.size * this.tileBytes; }
   /** Identifikační mapy drží běžná paměť, ne grafická. */
   get idMemory(): number { return this.m.ids ? this.cache.peak * ID_BYTES : 0; }
@@ -66,21 +74,33 @@ export class TileMap {
     const order = [...this.ready.keys()].sort((a, b) => this.wanted.get(a)! - this.wanted.get(b)!);
     for (const k of order.slice(0, UPLOADS_PER_FRAME)) {
       const b = this.ready.get(k)!;
-      if (this.cache.put(k, () => this.painter.upload(b.image, b.depth, b.ids), (q) => this.wanted.has(q))) { b.image.close(); this.ready.delete(k); }
+      if (this.cache.put(k, () => this.painter.upload(b.image, b.depth, b.ids, b.normals), (q) => this.wanted.has(q))) { b.image.close(); this.ready.delete(k); }
     }
     for (const t of [...use].reverse()) this.cache.get(keyOf(t)); // nejdůležitější zůstane nejčerstvější
     const now = performance.now();
     this.waiting = use.filter((t) => { const k = keyOf(t), f = this.failed.get(k); return !this.cache.has(k) && !this.ready.has(k) && !this.loading.has(k) && !(f && now < f.at); });
     this.pump();
 
-    this.last = { level, need: need.length, ...this.compose(c, need, this.marks) };
+    if (this.sun) {
+      const seen = new Set<Key>(), list: { id: TileId; tile: Tile; needed: boolean }[] = [];
+      for (const t of use) { const k = keyOf(t); if (this.cache.has(k)) { seen.add(k); list.push({ id: t, tile: this.cache.get(k)!, needed: this.needed.has(k) }); } }
+      // Zbytek paměti naposled, aby po změně měřítka nečekal.
+      this.cache.each((tile, k) => { if (!seen.has(k)) { const [level, i, j] = k.split('/').map(Number) as [number, number, number]; list.push({ id: { level, i, j }, tile, needed: false }); } });
+      this.sun.refresh(list);
+      this.sun.apply(this.painter);
+    }
+    this.composing?.();
+    this.last = { level, need: need.length, ...this.compose(c, need, this.marks, this.sun) };
     if (this.ready.size) this.changed();
   }
   /** Nakreslí dlaždice do právě nastaveného cíle; co chybí, nahradí jinou úrovní. */
-  private compose(c: Camera, need: TileId[], marks: Marks | null): { missing: number; coarse: number; drawn: number } {
-    this.painter.begin(c, this.deep);
+  /** Zavolá se těsně před skládáním obrazu; měření tím oddělí čas grafické karty. */
+  composing: (() => void) | null = null;
+  private compose(c: Camera, need: TileId[], marks: Marks | null, sun: Sunlight | null = null): { missing: number; coarse: number; drawn: number } {
+    this.painter.begin(c, this.deep, !!sun);
     let missing = 0, coarse = 0, drawn = 0;
-    const has = (t: TileId) => this.cache.has(keyOf(t));
+    // Dlaždice bez platného světla se neukáže; zastoupí ji jiná úroveň jako při načítání.
+    const has = (t: TileId) => { const k = keyOf(t); return this.cache.has(k) && (!sun || sun.shows(this.cache.get(k)!)); };
     for (const t of need) {
       const r = compose(this.m, t, has);
       missing += r.missing;
@@ -113,14 +133,15 @@ export class TileMap {
     this.requests++;
     try {
       const get = async (url: string) => { const r = await fetch(url, { signal: a.signal, cache: this.fetchMode }); if (!r.ok) throw new Error(String(r.status)); return r; };
-      const picture = get(this.url(t)).then((r) => r.blob()).then((blob) => { this.bytes += blob.size; return createImageBitmap(blob, { premultiplyAlpha: 'premultiply', colorSpaceConversion: 'none' }); });
-      const distance = this.deep ? get(this.url(t, this.m.depth!.path)).then((r) => r.arrayBuffer()).then((q) => { this.bytes += q.byteLength; this.depthBytes += q.byteLength; this.requests++; return inflate(q, TILE); }).then((q) => new Uint16Array(q)) : null;
+      const picture = get(this.url(t, this.sun ? this.m.sunlight!.base.path : this.m.path)).then((r) => r.blob()).then((blob) => { this.bytes += blob.size; return createImageBitmap(blob, { premultiplyAlpha: 'premultiply', colorSpaceConversion: 'none' }); });
+      const distance = this.deep || this.sun ? get(this.url(t, this.m.depth!.path)).then((r) => r.arrayBuffer()).then((q) => { this.bytes += q.byteLength; this.depthBytes += q.byteLength; this.requests++; return inflate(q, TILE); }).then((q) => new Uint16Array(q)) : null;
       const who = this.m.ids?.present[t.level]?.[t.j]?.[t.i] === '1' ? get(this.url(t, this.m.ids.path)).then((r) => r.arrayBuffer()).then((q) => { this.bytes += q.byteLength; this.idBytes += q.byteLength; this.requests++; return inflate(q); }).then(unpackIds) : null;
+      const facing = this.sun ? get(this.url(t, this.m.sunlight!.normals.path)).then((r) => r.arrayBuffer()).then((q) => { this.bytes += q.byteLength; this.normalBytes += q.byteLength; this.requests++; return inflate(q); }).then((q) => unpackNormals(new Uint8Array(q))) : null;
       // Když jedna část selže, druhá se musí uvolnit a dlaždice se zkusí celá znovu.
-      const [p, d, n] = await Promise.allSettled([picture, distance, who]);
-      if (p.status === 'rejected' || d.status === 'rejected' || n.status === 'rejected') { if (p.status === 'fulfilled') p.value.close(); throw new Error('dlaždice'); }
+      const [p, d, n, f] = await Promise.allSettled([picture, distance, who, facing]);
+      if (p.status === 'rejected' || d.status === 'rejected' || n.status === 'rejected' || f.status === 'rejected') { if (p.status === 'fulfilled') p.value.close(); throw new Error('dlaždice'); }
       if (this.loading.get(k) !== a) { p.value.close(); return; }
-      this.ready.set(k, { image: p.value, depth: d.value, ids: n.value });
+      this.ready.set(k, { image: p.value, depth: d.value, ids: n.value, normals: f.value });
       this.peakBitmaps = Math.max(this.peakBitmaps, this.ready.size);
       this.failed.delete(k);
     } catch {
@@ -135,5 +156,5 @@ export class TileMap {
     this.changed();
   }
   /** Je celý výřez v cílovém rozlišení? */
-  get complete(): boolean { return [...this.needed].every((k) => this.cache.has(k)); }
+  get complete(): boolean { return [...this.needed].every((k) => this.cache.has(k) && (!this.sun || this.sun.shows(this.cache.get(k)!))); }
 }

@@ -1,9 +1,12 @@
 import './mapa.css';
 import { GROUND_STEP } from './depth.ts';
-import { Painter } from './draw.ts';
+import { LIGHT_BYTES, NORMAL_BYTES, Painter } from './draw.ts';
 import { Picker } from './picker.ts';
 import { Selection, codeOf, type Target } from './selection.ts';
 import { Tap } from './tap.ts';
+import { ACTOR_DAY } from './actorShader.ts';
+import { clockText, sunAt, wrap } from './sun.ts';
+import { Sunlight } from './sunlight.ts';
 import { PX_PER_M, budgetTiles, project, type Camera, type Manifest } from './grid.ts';
 import { Objects } from './objects.ts';
 import { Occluder } from './occluder.ts';
@@ -46,6 +49,7 @@ let m: Manifest;
 /** Střed v pixelech průmětu (nula ve světovém počátku) a měřítko v CSS px na metr. */
 const home = project(3, 1.5, -4);
 const view = { u: num('u', home[0]), v: num('v', home[1]), pxm: num('m', 10.3) };
+let ticked = 0;
 let w = 1, h = 1, dpr = 1, queued = false, testing = false;
 const start = { first: 0, full: 0 };
 /** Pohled posledního nakresleného snímku; výběr se vždy týká toho, co je vidět. */
@@ -64,13 +68,19 @@ function camera(): Camera {
   }
   return { u, v, scale: exact ?? scale, w, h };
 }
+/** Denní cyklus; null, dokud není sada načtená, nebo když na něj nemá data. `cyklus` říká, zda je zapnutý. */
+let sun: Sunlight | null = null, cycling = params.get('svetlo') !== 'puvodni';
+/** Délka dne v sekundách při běžícím čase. */
+let day = [60, 240, 1440].find((v) => v === num('den', 60)) ?? 60;
 const camOf = (c: Camera) => [c.u - m.origin[0], c.v - m.origin[1], (c.scale * 2) / c.w, (c.scale * 2) / c.h] as const;
 /** Hloubka dlaždice platí pro střed pixelu své úrovně; země se na půl pixelu liší o pár centimetrů. */
 const bias = () => (method === 'A' ? 0.02 + 0.75 * GROUND_STEP * 2 ** map!.last.level : 0.02);
 function paint(): void {
   if (!map) return;
-  const c = camera();
+  const c = camera(), lit = cycling && sun;
+  if (lit) lit.frame(performance.now());
   map.frame(c);
+  objects.lighting = lit ? { dir: lit.dir, tone: lit.tone } : ACTOR_DAY;
   shown = c;
   const cam = camOf(c);
   if (method === 'B') occluder?.draw(c, cam);
@@ -88,8 +98,9 @@ function draw(): void {
     queued = false;
     if (testing) return;
     if (frozen === null) clock = now / 1000;
+    if (cycling && sun) { if (sun.rate && ticked) sun.hour = wrap(sun.hour + (sun.rate * Math.min(250, now - ticked)) / 1000); ticked = now; daylight(); }
     paint(); status();
-    if (objects.count && frozen === null && !document.hidden) draw();
+    if (((objects.count && frozen === null) || (cycling && sun?.busy)) && !document.hidden) draw(); else ticked = 0;
   });
 }
 function status(): void {
@@ -181,7 +192,7 @@ canvas.addEventListener('keydown', (e) => {
 });
 for (const b of document.querySelectorAll<HTMLButtonElement>('[data-zoom]')) b.onclick = () => zoomAt(0, 0, Number(b.dataset.zoom) / view.pxm);
 canvas.addEventListener('webglcontextlost', (e) => e.preventDefault());
-canvas.addEventListener('webglcontextrestored', () => { map?.clear(); occluder?.clear(); painter.init(); occluder?.init(); objects.init(); picker.init(); draw(); });
+canvas.addEventListener('webglcontextrestored', () => { map?.clear(); occluder?.clear(); painter.init(); if (cycling && sun) { painter.prepareLit(); sun.init(); } occluder?.init(); objects.init(); picker.init(); draw(); });
 document.addEventListener('visibilitychange', () => { if (!document.hidden) draw(); });
 
 // ── Výběr ────────────────────────────────────────────────────
@@ -240,32 +251,105 @@ function configure(next: Method, count: Load): void {
 $('method').onchange = () => configure($<HTMLSelectElement>('method').value as Method, load);
 $('load').onchange = () => configure(method, parseLoad($<HTMLSelectElement>('load').value));
 
+// ── Denní cyklus ─────────────────────────────────────────────
+/** Přepne mezi původním upečeným obrazem a denním cyklem. Data i paměť druhého režimu se uvolní. */
+function illuminate(on: boolean): void {
+  cycling = on && !!sun;
+  if (sun) {
+    if (cycling && !sun.on) { const t = painter.prepareLit(); if (!sun.compiled) sun.stats.prekladMs += t; sun.init(); }
+    if (!cycling && sun.on) sun.free();
+  }
+  map!.daylight = cycling ? sun : null;
+  map!.cache.limit = tileLimit();
+  $('sun').hidden = !cycling;
+  $<HTMLSelectElement>('light').value = cycling ? 'cyklus' : 'puvodni';
+  if (!cycling) document.body.style.background = '';
+  put('svetlo', cycling ? '' : 'puvodni');
+  daylight(); syncAddress(); draw();
+}
+const put = (k: string, v: string) => { if (v) params.set(k, v); else params.delete(k); };
+/** Den, soumrak a noc za okrajem modelu; mění se po schodech, aby se stránka nepřekreslovala každý snímek. */
+const SKIES: readonly (readonly [number, readonly (readonly [number, number, number])[]])[] = [
+  [-12, [[44, 52, 78], [50, 54, 76], [42, 42, 60]]], [-3, [[112, 116, 156], [176, 142, 146], [142, 110, 112]]], [4, [[178, 180, 198], [238, 196, 150], [214, 168, 128]]], [16, [[223, 230, 228], [236, 226, 205], [226, 211, 182]]],
+];
+let painted = NaN;
+function daylight(): void {
+  if (!cycling || !sun) return;
+  const s = sunAt(sun.hour), q = Math.round(s.altitude * 2) / 2;
+  $('clock').textContent = clockText(sun.hour);
+  $('angles').textContent = s.altitude > 0 ? `azimut ${Math.round(s.azimuth)}°, výška ${Math.round(s.altitude)}°` : `slunce ${Math.round(-s.altitude)}° pod obzorem`;
+  const range = $<HTMLInputElement>('hour');
+  if (document.activeElement !== range || sun.rate) range.value = String(Math.round(sun.hour * 60));
+  if (q === painted && document.body.style.background) return;
+  painted = q;
+  let k = 1;
+  while (k < SKIES.length - 1 && q > SKIES[k]![0]) k++;
+  const a = SKIES[k - 1]!, b = SKIES[k]!, f = Math.min(1, Math.max(0, (q - a[0]) / (b[0] - a[0])));
+  const [x, y, z] = a[1].map((c, i) => `rgb(${c.map((v, j) => Math.round(v + (b[1][i]![j]! - v) * f)).join(' ')})`);
+  document.body.style.background = `linear-gradient(${x}, ${y} 70%, ${z})`;
+}
+/** Ruční změna času; běžící den se nezastavuje. */
+function setHour(v: number): void { if (!sun) return; sun.hour = wrap(v); daylight(); put('hodina', String(Math.round(sun.hour * 1000) / 1000)); draw(); }
+function play(on: boolean): void {
+  if (!sun) return;
+  sun.rate = on ? 24 / day : 0;
+  $('play').textContent = on ? 'Zastavit' : 'Spustit';
+  put('bezi', on ? '1' : ''); put('hodina', String(Math.round(sun.hour * 1000) / 1000)); syncAddress();
+  daylight(); draw();
+}
+function shading(on: boolean, update: boolean): void {
+  if (!sun) return;
+  sun.shadows = on; sun.hold = !update;
+  $<HTMLInputElement>('shadows').checked = on; $<HTMLInputElement>('update').checked = update;
+  put('stiny', on ? '' : '0'); put('prepocet', update ? '' : '0'); syncAddress(); draw();
+}
+$('panels').onclick = () => { const off = ($('dock').hidden = !$('dock').hidden); $('panels').textContent = off ? 'Ukázat panely' : 'Skrýt panely'; $('panels').ariaExpanded = String(!off); };
+$('light').onchange = () => illuminate($<HTMLSelectElement>('light').value === 'cyklus');
+$('hour').oninput = () => setHour(Number($<HTMLInputElement>('hour').value) / 60);
+$('hour').onchange = () => syncAddress();
+$('play').onclick = () => play(!sun?.rate);
+$('day').onchange = () => { day = Number($<HTMLSelectElement>('day').value); put('den', String(day)); if (sun?.rate) play(true); else syncAddress(); };
+$('shadows').onchange = $('update').onchange = () => shading($<HTMLInputElement>('shadows').checked, $<HTMLInputElement>('update').checked);
+
 // ── Měření ───────────────────────────────────────────────────
 interface Coverage { snimkuBezDat: number; snimkuHrubsich: number; snimkuBezGeometrie: number; nejvicNepokryto: number }
 interface Visible { chodcuPrumer: number; chodcuNejvic: number; vozidelPrumer: number; vozidelNejvic: number; kresleniPrumer: number; kresleniNejvic: number; trojuhelnikuPrumer: number; trojuhelnikuNejvic: number }
-type Pass = FrameReport & Coverage & { pozadavku: number; MB: number; MBmapID: number; veVyrezu: Visible; gpu: { median: number; p95: number; vzorku: number } | null };
+type Pass = FrameReport & Coverage & { pozadavku: number; MB: number; MBmapID: number; veVyrezu: Visible; gpu: { median: number; p95: number; vzorku: number } | null; prepocet?: Recount };
 interface Spread { median: number; p95: number; max: number }
+interface Frames extends Spread { snimku: number; nad20: number }
+/** Přepočet stínů během průjezdu, oddělený od skládání snímku. Časy v ms; GPU jen tam, kde ho prohlížeč měří. */
+interface Recount { stavu: number; dlazdic: number; snimkySMapou: Frames; snimkySDlazdicemi: Frames; snimkyBez: Frames; mapaSkript: Spread; mapaGpu: Spread | null; dlazdiceGpu: Spread | null; dokonceniStavu: Spread }
+/** stoji = pevný čas 15.30, cyklus = den za minutu od 5.00, bezStinu = totéž bez vržených stínů. */
+type Light = 'puvodni' | 'stoji' | 'cyklus' | 'bezStinu';
+const LIGHT_NAME: Record<Light, string> = { puvodni: 'původní obraz', stoji: 'čas stojí', cyklus: 'den za minutu', bezStinu: 'den za minutu bez stínů' };
+const ROUTE_RATE = 24 / 60, ROUTE_HOUR = 5;
 /** data = čekání na dlaždici nebo geometrii, zpracovani = vyhodnocení po načtení, obraz = od klepnutí po snímek se zvýrazněním. */
 interface PickReport { vzorku: number; nedokonceno: number; domy: number; objekty: number; pozadi: number; zpracovani: Spread; obraz: Spread; studene: { vzorku: number; data: Spread; obraz: Spread } }
 /** Objekty, po kterých na obrazovce opravdu něco zbylo; veVyrezu proti tomu počítá i ty schované za domy. */
 interface Seen { mist: number; nejmenePx: number; chodcuPrumer: number; chodcuNejvic: number; vozidelPrumer: number; vozidelNejvic: number }
-interface Run { metoda: Method; chodcu: number; vozidel: number; oznaceni: { vybrano: string; domuVRodinach: number; zvyrazneni: boolean }; studena: Pass; zahrata: Pass; vyber?: PickReport; viditelne?: Seen; pamet: Record<string, number> }
+interface Run { metoda: Method; chodcu: number; vozidel: number; svetlo: string; oznaceni: { vybrano: string; domuVRodinach: number; zvyrazneni: boolean }; studena: Pass; zahrata: Pass; vyber?: PickReport; viditelne?: Seen; pamet: Record<string, number> }
 type StartInfo = { prvniObraz: number; uplny: number; pozadavku: number; MB: number };
-interface Report { verze: 3; id: string; kdy: string; vyhlazovani: boolean; prostredi: Record<string, string>; start: Record<string, StartInfo>; behy: Run[] }
+interface Report { verze: 4; id: string; kdy: string; vyhlazovani: boolean; prostredi: Record<string, string>; start: Record<string, StartInfo>; osvetleni?: { prekladMs: number; geometrieMs: number; prvniStavMs: number; mapaStinu: number }; behy: Run[] }
 const STORE = 'mapa-test';
 const round = (v: number, d = 2) => Math.round(v * 10 ** d) / 10 ** d;
-const ready = () => map!.complete && !map!.last.missing && (method !== 'B' || (occluder?.complete ?? true));
+const ready = () => map!.complete && (!cycling || !sun || sun.settled) && !map!.last.missing && (method !== 'B' || (occluder?.complete ?? true));
 async function settled(): Promise<void> {
   do { paint(); await new Promise(requestAnimationFrame); } while (!ready());
 }
-const traffic = () => ({ n: map!.requests + (occluder?.requests ?? 0), b: map!.bytes + (occluder?.bytes ?? 0) });
-async function pass(): Promise<Pass> {
+const traffic = () => ({ n: map!.requests + (occluder?.requests ?? 0) + (sun?.requests ?? 0), b: map!.bytes + (occluder?.bytes ?? 0) + (sun?.bytes ?? 0) });
+async function pass(light: Light | null = null): Promise<Pass> {
   const before = traffic(), idBefore = map!.idBytes, c: Coverage = { snimkuBezDat: 0, snimkuHrubsich: 0, snimkuBezGeometrie: 0, nejvicNepokryto: 0 };
   const people: number[] = [], cars: number[] = [], calls: number[] = [], tris: number[] = [];
   timer.samples = [];
+  timer.enabled = true;
+  const raw = { intervals: [] as number[], work: [] as number[] }, did: number[] = [], lit = cycling && sun ? sun : null, rate = lit && (light === 'cyklus' || light === 'bezStinu' || (!light && lit.rate)) ? ROUTE_RATE : 0;
+  if (lit) { lit.clearStats(); lit.rate = rate; if (rate) lit.hour = ROUTE_HOUR; }
+  map!.composing = () => timer.begin();
   const r = await runRoute((p, t) => {
     Object.assign(view, p); clock = t;
-    timer.begin(); paint(); timer.end();
+    if (lit && rate) lit.hour = wrap(ROUTE_HOUR + rate * t);
+    paint(); timer.end();
+    did.push(lit ? (lit.did.map ? 2 : lit.did.tiles ? 1 : 0) : 0);
     const l = map!.last, o = objects.last, g = method === 'B' ? occluder?.last : undefined;
     if (l.missing) c.snimkuBezDat++;
     if (l.coarse) c.snimkuHrubsich++;
@@ -275,13 +359,17 @@ async function pass(): Promise<Pass> {
     people.push(on ? o.people : 0); cars.push(on ? o.cars : 0);
     calls.push(painter.calls + (on ? o.calls : 0) + (g?.calls ?? 0));
     tris.push(painter.calls * 2 + (on ? o.triangles : 0) + (g?.triangles ?? 0));
-  });
+  }, raw);
+  map!.composing = null; timer.enabled = false;
+  if (lit) lit.rate = 0;
   const avg = (v: number[]) => round(v.reduce((a, b) => a + b, 0) / Math.max(1, v.length), 1), top = (v: number[]) => Math.max(0, ...v), after = traffic();
   const gpu = timer.samples.length > 20 ? { median: round(quantile(timer.samples, 0.5)), p95: round(quantile(timer.samples, 0.95)), vzorku: timer.samples.length } : null;
-  return { ...r, ...c, pozadavku: after.n - before.n, MB: round(mb(after.b - before.b)), MBmapID: round(mb(map!.idBytes - idBefore), 3), gpu,
+  const frames = (k: number): Frames => { const v = raw.intervals.filter((_, i) => did[i] === k); return { snimku: v.length, nad20: v.filter((x) => x > 20).length, ...spread(v) }; }, kind = (k: string) => (timer.by[k]?.length ? spread(timer.by[k]!, 2) : null);
+  const prepocet: Recount | undefined = lit ? { stavu: lit.stats.stavu, dlazdic: lit.stats.dlazdic, snimkySMapou: frames(2), snimkySDlazdicemi: frames(1), snimkyBez: frames(0), mapaSkript: spread(lit.stats.mapCpuMs, 2), mapaGpu: kind('mapa'), dlazdiceGpu: kind('dlazdice'), dokonceniStavu: spread(lit.stats.stavMs) } : undefined;
+  return { ...r, ...c, ...(prepocet ? { prepocet } : {}), pozadavku: after.n - before.n, MB: round(mb(after.b - before.b)), MBmapID: round(mb(map!.idBytes - idBefore), 3), gpu,
     veVyrezu: { chodcuPrumer: avg(people), chodcuNejvic: top(people), vozidelPrumer: avg(cars), vozidelNejvic: top(cars), kresleniPrumer: avg(calls), kresleniNejvic: top(calls), trojuhelnikuPrumer: Math.round(avg(tris)), trojuhelnikuNejvic: top(tris) } };
 }
-const spread = (v: number[]): Spread => ({ median: round(quantile(v, 0.5), 1), p95: round(quantile(v, 0.95), 1), max: round(Math.max(0, ...v), 1) });
+const spread = (v: number[], d = 1): Spread => ({ median: round(quantile(v, 0.5), d), p95: round(quantile(v, 0.95), d), max: round(Math.max(0, ...v), d) });
 /** Klepnutí na pevných místech trasy; obraz při nich běží dál jako při hře. Spouští se až po měření plynulosti. */
 async function measurePicks(): Promise<PickReport> {
   let t = 0, run = true;
@@ -328,38 +416,45 @@ async function measureSeen(): Promise<Seen> {
   const avg = (v: number[]) => round(v.reduce((a, b) => a + b, 0) / v.length, 1);
   return { mist: people.length, nejmenePx: least, chodcuPrumer: avg(people), chodcuNejvic: Math.max(...people), vozidelPrumer: avg(cars), vozidelNejvic: Math.max(...cars) };
 }
-async function measure(next: Method, count: Load, picks = false): Promise<Run> {
+async function measure(next: Method, count: Load, picks = false, light: Light | null = null): Promise<Run> {
+  if (light) { illuminate(light !== 'puvodni'); if (sun) { sun.shadows = light !== 'bezStinu'; sun.hold = false; sun.hour = 15.5; sun.rate = 0; } }
   configure(next, count);
-  const mode = (q: RequestCache) => { map!.fetchMode = q; if (occluder) occluder.fetchMode = q; };
+  const mode = (q: RequestCache) => { map!.fetchMode = q; if (occluder) occluder.fetchMode = q; if (sun) sun.fetchMode = q; };
   mode('reload');
   map!.clear(); occluder?.clear();
   map!.cache.peak = 0; map!.cache.evicted = 0; map!.peakBitmaps = 0; painter.markPeak = 0; if (occluder) occluder.peak = 0;
-  const studena = await pass();
+  const studena = await pass(light);
   mode('default');
-  const zahrata = await pass();
+  const zahrata = await pass(light);
   const marked = { vybrano: codeOf(selection.target), domuVRodinach: selection.marks.family.size, zvyrazneni: selection.marks.enabled }, masks = mb(painter.markPeak), index = mb(map!.idMemory);
+  const sunMemory = cycling && sun ? sun.memory : { mapy: 0, geometrie: 0 }, perTile = cycling ? NORMAL_BYTES + LIGHT_BYTES : 0;
   const textures = mb(map!.cache.peak * map!.tileBytes), geometry = mb(occluder && method === 'B' ? occluder.peak : 0), models = mb(objects.count ? objects.memory : 0);
-  const stats = { peak: map!.cache.peak, evicted: map!.cache.evicted, bitmaps: map!.peakBitmaps }, extra = picks && selection.ready && objects.count ? { vyber: await measurePicks(), viditelne: await measureSeen() } : {};
-  return { metoda: method, chodcu: count[0], vozidel: count[1], oznaceni: marked, studena, zahrata, ...extra, pamet: { dlazdicNejvic: stats.peak, strop: map!.cache.limit, vyrazeno: stats.evicted, rozbalenychObrazuNejvic: stats.bitmaps, texturyMB: round(textures, 1), pomocnaGeometrieMB: round(geometry, 2), objektyMB: round(models, 2), texturyZvyrazneniMB: round(masks, 1), mapyIdMB: round(index, 1), celkemMB: round(textures + geometry + models + masks + index, 1) } };
+  const stats = { peak: map!.cache.peak, evicted: map!.cache.evicted, bitmaps: map!.peakBitmaps }, seen = light === 'cyklus' && objects.count ? { viditelne: await measureSeen() } : {}, extra = picks && selection.ready && objects.count ? { vyber: await measurePicks(), viditelne: await measureSeen() } : {};
+  return { metoda: method, chodcu: count[0], vozidel: count[1], svetlo: light ? LIGHT_NAME[light] : cycling ? `denní cyklus${sun!.shadows ? '' : ' bez stínů'}` : LIGHT_NAME.puvodni, oznaceni: marked, studena, zahrata, ...seen, ...extra, pamet: { dlazdicNejvic: stats.peak, strop: map!.cache.limit, vyrazeno: stats.evicted, rozbalenychObrazuNejvic: stats.bitmaps, texturyMB: round(textures, 1), pomocnaGeometrieMB: round(geometry, 2), objektyMB: round(models, 2), texturyZvyrazneniMB: round(masks, 1), mapyIdMB: round(index, 1), zTohoNormalyASvetloMB: round(mb(stats.peak * perTile), 1), mapyStinuMB: round(mb(sunMemory.mapy), 1), vrhaceStinuMB: round(mb(sunMemory.geometrie), 2), grafickaMB: round(textures + geometry + models + masks + mb(sunMemory.mapy + sunMemory.geometrie), 1), celkemMB: round(textures + geometry + models + masks + index + mb(sunMemory.mapy + sunMemory.geometrie), 1) } };
 }
 const startInfo = (): StartInfo => ({ prvniObraz: Math.round(start.first), uplny: Math.round(start.full), pozadavku: traffic().n, MB: round(mb(traffic().b)) });
 /** Trasa s vybraným domem a několika rodinami; po ní se změří rychlost výběru a skutečně viditelné objekty. */
 const PICK_PLAN = 'vyber';
-const PLANS: Record<string, readonly (readonly [Method, Load])[]> = {
+const SUN_PLAN = 'slunce';
+const PLANS: Record<string, readonly (readonly [Method, Load, Light?])[]> = {
+  [SUN_PLAN]: [['A', LOADS[2]!, 'puvodni'], ...(['stoji', 'cyklus', 'bezStinu'] as const).flatMap((q) => [['A', LOADS[2]!, q], ['B', LOADS[2]!, q]] as const), ['A', LOADS[3]!, 'cyklus'], ['B', LOADS[3]!, 'cyklus']],
   srovnani: [['0', LOADS[0]!], ['A', LOADS[2]!], ['B', LOADS[2]!]],
   [PICK_PLAN]: [['A', LOADS[2]!], ['B', LOADS[2]!], ['A', LOADS[3]!], ['B', LOADS[3]!]],
   uplne: [['0', LOADS[0]!], ['A', LOADS[0]!], ['B', LOADS[0]!], ['A', LOADS[1]!], ['B', LOADS[1]!], ['A', LOADS[2]!], ['B', LOADS[2]!], ['A', LOADS[3]!], ['B', LOADS[3]!]],
 };
 function describe(r: Report): string {
   const s = (n: string, t: StartInfo) => `${n}: první obraz ${t.prvniObraz} ms, úplný ${t.uplny} ms (${t.pozadavku} požadavků, načteno ${fmt(t.MB, 2)} MB včetně cache prohlížeče)`;
-  const line = (n: string, t: Pass) => `  ${n}: ${fmt(t.fps)} FPS, medián ${fmt(t.median)}, p95 ${fmt(t.p95)}, nejdelší ${fmt(t.max)} ms; nad 20 ms ${t.over20} z ${t.frames}\n    skript medián ${fmt(t.workMedian, 2)}, p95 ${fmt(t.workP95, 2)} ms; GPU ${t.gpu ? `medián ${fmt(t.gpu.median, 2)}, p95 ${fmt(t.gpu.p95, 2)} ms` : 'prohlížeč neměří'}\n    bez obrazu ${t.snimkuBezDat}, hrubší podklad ${t.snimkuHrubsich}, bez pomocné geometrie ${t.snimkuBezGeometrie} snímků; ${t.pozadavku} požadavků, ${fmt(t.MB, 2)} MB`;
+  const line = (n: string, t: Pass) => `  ${n}: ${fmt(t.fps)} FPS, medián ${fmt(t.median)}, p95 ${fmt(t.p95)}, nejdelší ${fmt(t.max)} ms; nad 20 ms ${t.over20} z ${t.frames}\n    skript medián ${fmt(t.workMedian, 2)}, p95 ${fmt(t.workP95, 2)} ms; GPU ${t.gpu ? `medián ${fmt(t.gpu.median, 2)}, p95 ${fmt(t.gpu.p95, 2)} ms` : 'prohlížeč neměří'}\n    bez obrazu ${t.snimkuBezDat}, hrubší podklad ${t.snimkuHrubsich}, bez pomocné geometrie ${t.snimkuBezGeometrie} snímků; ${t.pozadavku} požadavků, ${fmt(t.MB, 2)} MB${t.prepocet ? `\n${recount(t.prepocet)}` : ''}`;
+  const recount = (t: Recount) => { const q = (v: Frames) => `${v.snimku} snímků, p95 ${fmt(v.p95)}, nejdelší ${fmt(v.max)} ms, nad 20 ms ${v.nad20}`, g = (v: Spread | null) => (v ? `medián ${fmt(v.median, 2)}, p95 ${fmt(v.p95, 2)} ms` : 'prohlížeč neměří');
+    return `    přepočet stínů: ${t.stavu} stavů, ${t.dlazdic} dlaždic, stav hotový za ${fmt(t.dokonceniStavu.median, 0)} ms (nejdéle ${fmt(t.dokonceniStavu.max, 0)})\n      s mapou stínů: ${q(t.snimkySMapou)}\n      s dlaždicemi: ${q(t.snimkySDlazdicemi)}\n      bez přepočtu: ${q(t.snimkyBez)}\n      mapa stínů: skript medián ${fmt(t.mapaSkript.median, 2)}, max ${fmt(t.mapaSkript.max, 2)} ms, GPU ${g(t.mapaGpu)}; dlaždice v jednom snímku: GPU ${g(t.dlazdiceGpu)}`; };
   return [`2D, sada ${r.id}, vyhlazování ${r.vyhlazovani ? 'zapnuté' : 'vypnuté'}`, ...Object.entries(r.start).map(([k, v]) => s(k === 'studeny' ? 'Studený start' : 'Opakovaný start', v)),
-    ...r.behy.flatMap((b) => [`\n${METHOD_NAME[b.metoda]}, ${b.chodcu} chodců, ${b.vozidel} vozidel${b.oznaceni.vybrano || b.oznaceni.domuVRodinach ? `, vybráno ${b.oznaceni.vybrano || 'nic'}, v rodinách ${b.oznaceni.domuVRodinach} domů${b.oznaceni.zvyrazneni ? '' : ', zvýraznění vypnuté'}` : ''}`, line('studená', b.studena), line('zahřátá', b.zahrata),
+    ...(r.osvetleni ? [`Denní cyklus: překlad programů ${fmt(r.osvetleni.prekladMs)} ms, načtení vrhačů ${fmt(r.osvetleni.geometrieMs)} ms, první stav ${fmt(r.osvetleni.prvniStavMs)} ms po zapnutí, mapa stínů ${r.osvetleni.mapaStinu} × ${r.osvetleni.mapaStinu}`] : []),
+    ...r.behy.flatMap((b) => [`\n${METHOD_NAME[b.metoda]}, ${b.chodcu} chodců, ${b.vozidel} vozidel, ${b.svetlo}${b.oznaceni.vybrano || b.oznaceni.domuVRodinach ? `, vybráno ${b.oznaceni.vybrano || 'nic'}, v rodinách ${b.oznaceni.domuVRodinach} domů${b.oznaceni.zvyrazneni ? '' : ', zvýraznění vypnuté'}` : ''}`, line('studená', b.studena), line('zahřátá', b.zahrata),
       `  ve výřezu průměr ${fmt(b.zahrata.veVyrezu.chodcuPrumer)} + ${fmt(b.zahrata.veVyrezu.vozidelPrumer)}, nejvíc ${b.zahrata.veVyrezu.chodcuNejvic} + ${b.zahrata.veVyrezu.vozidelNejvic}; ${fmt(b.zahrata.veVyrezu.kresleniPrumer, 0)} vykreslení, ${b.zahrata.veVyrezu.trojuhelnikuPrumer.toLocaleString('cs')} trojúhelníků`,
       ...(b.viditelne ? [`  opravdu vidět průměr ${fmt(b.viditelne.chodcuPrumer)} + ${fmt(b.viditelne.vozidelPrumer)}, nejvíc ${b.viditelne.chodcuNejvic} + ${b.viditelne.vozidelNejvic} (${b.viditelne.mist} míst trasy)`] : []),
       ...(b.vyber ? [`  výběr (${b.vyber.vzorku}×: ${b.vyber.domy} domů, ${b.vyber.objekty} objektů, ${b.vyber.pozadi} pozadí; nedokončeno ${b.vyber.nedokonceno}): zpracování medián ${fmt(b.vyber.zpracovani.median)}, p95 ${fmt(b.vyber.zpracovani.p95)}, max ${fmt(b.vyber.zpracovani.max)} ms; do obrazu medián ${fmt(b.vyber.obraz.median)}, p95 ${fmt(b.vyber.obraz.p95)} ms`,
         `  výběr bez dat v paměti (${b.vyber.studene.vzorku}×): čekání na data medián ${fmt(b.vyber.studene.data.median)}, max ${fmt(b.vyber.studene.data.max)} ms`] : []),
-      `  paměť (odhad): dlaždice ${fmt(b.pamet.texturyMB!)} + geometrie ${fmt(b.pamet.pomocnaGeometrieMB!)} + objekty ${fmt(b.pamet.objektyMB!, 2)} + zvýraznění ${fmt(b.pamet.texturyZvyrazneniMB!)} + mapy ID ${fmt(b.pamet.mapyIdMB!)} = ${fmt(b.pamet.celkemMB!)} MB`]), '', ...Object.entries(r.prostredi).map(([k, v]) => `${k}: ${v}`)].join('\n');
+      `  paměť (odhad): dlaždice ${fmt(b.pamet.texturyMB!)} + geometrie ${fmt(b.pamet.pomocnaGeometrieMB!)} + objekty ${fmt(b.pamet.objektyMB!, 2)} + zvýraznění ${fmt(b.pamet.texturyZvyrazneniMB!)} + mapy ID ${fmt(b.pamet.mapyIdMB!)} + mapy stínů ${fmt(b.pamet.mapyStinuMB!)} + vrhače ${fmt(b.pamet.vrhaceStinuMB!)} = ${fmt(b.pamet.celkemMB!)} MB, z toho grafická ${fmt(b.pamet.grafickaMB!)} MB`]), '', ...Object.entries(r.prostredi).map(([k, v]) => `${k}: ${v}`)].join('\n');
 }
 let latest: Report | null = null;
 function show(r: Report): void {
@@ -373,12 +468,13 @@ function show(r: Report): void {
 async function test(stage: string): Promise<void> {
   testing = true;
   const say = (v: string) => { $('status').textContent = `${v} Nechte stránku na popředí.`; };
-  const keep = [method, load] as const, restore = selection.save();
+  const keep = [method, load] as const, restore = selection.save(), light = { on: cycling, shadows: sun?.shadows ?? true, hold: sun?.hold ?? false, hour: sun?.hour ?? 0, rate: sun?.rate ?? 0 };
   // Dosavadní srovnání běží bez označení, aby šlo porovnat s iterací 05B.
-  if (PLANS[stage]) selection.preset(stage === PICK_PLAN);
+  if (PLANS[stage]) { selection.preset(stage === PICK_PLAN || stage === SUN_PLAN); if (stage !== SUN_PLAN) illuminate(false); }
+  if (sun) sun.rate = 0;
   say('Měří se…');
   await settled();
-  const head = (): Report => ({ verze: 3, id: m.id, kdy: new Date().toISOString(), vyhlazovani: painter.gl.getContextAttributes()?.antialias ?? false, prostredi: environment(painter.gl), start: {}, behy: [] });
+  const head = (): Report => ({ verze: 4, id: m.id, kdy: new Date().toISOString(), vyhlazovani: painter.gl.getContextAttributes()?.antialias ?? false, prostredi: environment(painter.gl), start: {}, behy: [] });
   let r: Report;
   if (stage === '2') {
     r = JSON.parse(sessionStorage.getItem(STORE) ?? 'null') as Report ?? head();
@@ -388,7 +484,8 @@ async function test(stage: string): Promise<void> {
     if (stage === '1') r.start.studeny = startInfo();
     const plan = PLANS[stage] ?? [keep];
     await new Promise((q) => setTimeout(q, 500));
-    for (const [i, [a, b]] of plan.entries()) { say(`Měření ${i + 1} z ${plan.length}: ${METHOD_NAME[a]}, ${b[0]} chodců, ${b[1]} vozidel.`); r.behy.push(await measure(a, b, stage === PICK_PLAN)); }
+    for (const [i, [a, b, q]] of (plan as readonly (readonly [Method, Load, Light?])[]).entries()) { say(`Měření ${i + 1} z ${plan.length}: ${METHOD_NAME[a]}, ${b[0]} chodců, ${b[1]} vozidel${q ? `, ${LIGHT_NAME[q]}` : ''}.`); r.behy.push(await measure(a, b, stage === PICK_PLAN, q ?? null)); }
+    if (sun && r.behy.some((b) => b.pamet.mapyStinuMB)) r.osvetleni = { prekladMs: round(sun.stats.prekladMs, 1), geometrieMs: round(sun.stats.geometrieMs, 1), prvniStavMs: round(sun.stats.prvniStavMs, 1), mapaStinu: sun.resolution };
     if (stage === '1') {
       sessionStorage.setItem(STORE, JSON.stringify(r));
       params.set('test', '2');
@@ -396,6 +493,7 @@ async function test(stage: string): Promise<void> {
       return;
     }
   }
+  if (sun) { illuminate(light.on); sun.shadows = light.shadows; sun.hold = light.hold; sun.hour = light.hour; sun.rate = light.rate; }
   testing = false;
   params.delete('test');
   configure(...keep);
@@ -407,6 +505,7 @@ async function test(stage: string): Promise<void> {
 const launch = (stage: string) => { params.set('test', stage); location.search = params.toString(); };
 $('test').onclick = () => launch('1');
 $('compare').onclick = () => launch('srovnani');
+$('compareSun').onclick = () => launch(SUN_PLAN);
 $('comparePick').onclick = () => launch(PICK_PLAN);
 $('compareAll').onclick = () => launch('uplne');
 $('close').onclick = () => { $('result').hidden = true; };
@@ -455,6 +554,15 @@ async function begin(): Promise<void> {
     occluder.fetchMode = map.fetchMode;
     routes = ((await (await fetch(`${base}${m.traffic}?v=${m.build}`)).json()) as { routes: RouteData[] }).routes;
   } else for (const q of ['method', 'load', 'comparePick', 'compare', 'compareAll']) $<HTMLButtonElement>(q).disabled = true; // starší sada bez hloubky
+  if (m.sunlight && m.depth) {
+    sun = new Sunlight(painter.gl, m, base, [1024, 2048, 4096].find((v) => v === num('mapa', 2048)) ?? 2048, timer, draw);
+    sun.fetchMode = map.fetchMode;
+    sun.hour = wrap(num('hodina', 15.5));
+    $<HTMLSelectElement>('day').value = String(day);
+    shading(params.get('stiny') !== '0', params.get('prepocet') !== '0');
+  } else { cycling = false; $<HTMLSelectElement>('light').disabled = true; $<HTMLButtonElement>('compareSun').disabled = true; }
+  illuminate(cycling);
+  if (sun && params.get('bezi') === '1') play(true);
   clampView();
   if (occluder) configure(method, load); else { method = '0'; load = LOADS[0]!; }
   selection.open(m);
@@ -463,12 +571,12 @@ async function begin(): Promise<void> {
 }
 Object.assign(window, { mapa: {
   set(u: number, v: number, pxm: number) { Object.assign(view, { u, v, pxm }); paint(); },
-  configure, objects, occluder: () => occluder, paint, measure, pick, selection, picker,
+  configure, objects, occluder: () => occluder, sun: () => sun, illuminate, setHour, play, shading, paint, measure, pick, selection, picker,
   get picked() { return codeOf(selection.target); },
   time(t: number) { clock = t; paint(); },
   mask(on: boolean) { objects.mask = on; paint(); },
   async settled() { await settled(); paint(); },
-  get state() { return { ...map!.last, cache: map!.cache.size, limit: map!.cache.limit, peak: map!.cache.peak, requests: map!.requests, bytes: map!.bytes, view: { ...view }, start: { ...start }, idle: map!.idle }; },
+  get state() { return { ...map!.last, cache: map!.cache.size, limit: map!.cache.limit, peak: map!.cache.peak, requests: map!.requests, bytes: map!.bytes, view: { ...view }, start: { ...start }, idle: map!.idle, hour: sun?.hour }; },
   get manifest() { return m; }, tiles: () => map, painter,
 } });
 begin().catch((e: unknown) => { $('status').textContent = e instanceof Error ? e.message : String(e); });

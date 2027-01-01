@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { ACTOR_FS, ACTOR_GLSL, BLOB_FS, BLOB_GLSL, BLOB_SIZE, FLAT } from './mapa/actorShader';
+import { ACTOR_DAY, ACTOR_FS, ACTOR_GLSL, BLOB_FS, BLOB_GLSL, BLOB_SIZE, FLAT } from './mapa/actorShader';
 import { car, pedestrian, STRIDE, type Model } from './mapa/models';
 import { PER_ACTOR, pose, type Actor, type populate } from './mapa/traffic';
 
@@ -7,6 +7,8 @@ import { PER_ACTOR, pose, type Actor, type populate } from './mapa/traffic';
 export class SceneActors {
   readonly group = new THREE.Group();
   private sets: { actors: Actor[]; car: boolean; buffer: THREE.InstancedInterleavedBuffer; f: Float32Array; u: Uint32Array; material: THREE.RawShaderMaterial }[] = [];
+  private light = { uSunDir: { value: [...ACTOR_DAY.dir] }, uSunTone: { value: [...ACTOR_DAY.tone.sun] }, uSkyTone: { value: [...ACTOR_DAY.tone.sky] }, uGroundTone: { value: [...ACTOR_DAY.tone.ground] } };
+  set lighting(l: typeof ACTOR_DAY) { this.light.uSunDir.value = [...l.dir]; this.light.uSunTone.value = [...l.tone.sun]; this.light.uSkyTone.value = [...l.tone.sky]; this.light.uGroundTone.value = [...l.tone.ground]; }
   constructor(list: ReturnType<typeof populate>) {
     this.add(pedestrian(), list.people, false);
     this.add(car(), list.cars, true);
@@ -31,7 +33,7 @@ export class SceneActors {
     g.setDrawRange(0, m.vertices); // geometrie nemá atribut „position“, z něhož by three.js počet odvodil
     ['iA', 'iB', 'iC'].forEach((n, k) => g.setAttribute(n, new THREE.InterleavedBufferAttribute(bytes, 4, 32 + 4 * k, true)));
     const head = 'precision highp float; precision highp int; uniform mat4 projectionMatrix, viewMatrix;\n';
-    const material = new THREE.RawShaderMaterial({ glslVersion: THREE.GLSL3, uniforms: { uFlat: { value: isCar ? FLAT.car : 0 } }, vertexShader: `${head}${ACTOR_GLSL}void main(){ gl_Position=projectionMatrix*viewMatrix*vec4(actor(),1.); }`, fragmentShader: ACTOR_FS });
+    const material = new THREE.RawShaderMaterial({ glslVersion: THREE.GLSL3, uniforms: { uFlat: { value: isCar ? FLAT.car : 0 }, ...this.light }, vertexShader: `${head}${ACTOR_GLSL}void main(){ gl_Position=projectionMatrix*viewMatrix*vec4(actor(),1.); }`, fragmentShader: ACTOR_FS });
     const mesh = new THREE.Mesh(g, material);
     const quad = new THREE.InstancedBufferGeometry();
     quad.setAttribute('aCorner', new THREE.BufferAttribute(new Float32Array([-1, -1, -1, 1, 1, 1, -1, -1, 1, 1, 1, -1]), 2));

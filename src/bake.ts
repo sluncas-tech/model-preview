@@ -3,6 +3,8 @@ import { Materials } from './materials';
 import { environment } from './mapa/route';
 import { extent, project } from './mapa/grid';
 import { towards } from './mapa/depth';
+import { decodeNormal, encodeNormal } from './mapa/normals';
+import { SUNRISE, SUNSET, shadowDir } from './mapa/sun';
 import { layPaving } from './paving';
 import { bakePaving } from './pavingBake';
 import { NOMINAL, Rig } from './rig';
@@ -71,6 +73,11 @@ const ID_PASS = pass('uniform int first; void main(){ int q=first+vTri+1; o=vec4
 const TAG_PASS = [THREE.FrontSide, THREE.DoubleSide].map((side) => new THREE.ShaderMaterial({ glslVersion: THREE.GLSL3, side, toneMapped: false,
   vertexShader: 'in float tag; flat out int vTag; void main(){ vTag=int(tag+.5); gl_Position=projectionMatrix*viewMatrix*modelMatrix*vec4(position,1.); }',
   fragmentShader: 'precision highp float; precision highp int; flat in int vTag; out vec4 o; void main(){ o=vec4(float(vTag&255),float(vTag>>8),0.,255.)/255.; }' }));
+/** Čtvrtý průchod (iterace 05D1a): normála povrchu v oktaedrickém zápisu 2 × 8 bitů. Listy sdílejí normálu koruny, rub se u nich neotáčí. */
+const NORMAL_PASS = ([[THREE.FrontSide, 0], [THREE.DoubleSide, 1], [THREE.DoubleSide, 0]] as const).map(([side, flip]) => new THREE.ShaderMaterial({ glslVersion: THREE.GLSL3, side, toneMapped: false,
+  vertexShader: 'out vec3 vN; void main(){ vN=mat3(modelMatrix)*normal; gl_Position=projectionMatrix*viewMatrix*modelMatrix*vec4(position,1.); }',
+  fragmentShader: `precision highp float; in vec3 vN; out vec4 o; void main(){ vec3 n=normalize(vN); ${flip ? 'if(!gl_FrontFacing) n=-n;' : ''}
+    n/=abs(n.x)+abs(n.y)+abs(n.z); vec2 q=n.y>=0.?n.xz:(1.-abs(n.zx))*vec2(n.x>=0.?1.:-1.,n.z>=0.?1.:-1.); o=vec4(floor((q*.5+.5)*254.+.5)/255.,0.,1.); }` }));
 let tagged = false;
 function tagGeometry(group: THREE.Group): void {
   group.traverse((o) => {
@@ -82,9 +89,9 @@ function tagGeometry(group: THREE.Group): void {
 }
 // Nerozvinuté objekty (cedule) mají index; číslo trojúhelníku z gl_VertexID platí jen bez něj.
 const plain = (g: THREE.BufferGeometry) => (g.index ? g.toNonIndexed() : g);
-function data(group: THREE.Group, x: number, y: number, size: number, k: number, pick: THREE.Material[], each?: (i: number) => void): Uint8Array {
+function data(group: THREE.Group, x: number, y: number, size: number, k: number, pick: THREE.Material[], each?: (i: number) => void, own?: THREE.Camera): Uint8Array {
   if (target?.width !== size) { target?.dispose(); target = new THREE.WebGLRenderTarget(size, size, { minFilter: THREE.NearestFilter, magFilter: THREE.NearestFilter, samples: 0, colorSpace: THREE.NoColorSpace }); }
-  const z = FIXED_ZOOM * k, l = (x - origin[0] * k) / z, t = -(y - origin[1] * k) / z;
+  const eye = own ?? camera, z = FIXED_ZOOM * k, l = (x - origin[0] * k) / z, t = -(y - origin[1] * k) / z;
   Object.assign(camera, { left: l, right: l + size / z, top: t, bottom: t - size / z });
   camera.updateProjectionMatrix();
   const saved: [THREE.Mesh, THREE.Material | THREE.Material[], boolean][] = [];
@@ -95,7 +102,7 @@ function data(group: THREE.Group, x: number, y: number, size: number, k: number,
     saved.push([o, m, o.visible]);
     // Poloprůhledné sklo hloubku nezapisuje ani v obraze.
     o.visible = !m.transparent;
-    o.material = pick[m.side === THREE.DoubleSide ? 1 : 0]!;
+    o.material = (m.userData.kind === 'leaf' && pick[2]) || pick[m.side === THREE.DoubleSide ? 1 : 0]!;
     const n = i++;
     if (each) o.onBeforeRender = () => { each(n); (o.material as THREE.ShaderMaterial).uniformsNeedUpdate = true; };
   });
@@ -104,7 +111,7 @@ function data(group: THREE.Group, x: number, y: number, size: number, k: number,
   renderer.setRenderTarget(target);
   renderer.setClearColor(0, 0);
   renderer.clear();
-  renderer.render(group, camera);
+  renderer.render(group, eye);
   const px = new Uint8Array(size * size * 4);
   renderer.readRenderTargetPixels(target, 0, 0, size, size, px);
   renderer.setRenderTarget(null);
@@ -165,6 +172,87 @@ const baker = {
       out.push({ id, vertices, triangles: c.idx.length / 3, box: [Math.floor(c.box[0]!), Math.floor(c.box[1]!), Math.ceil(c.box[2]!), Math.ceil(c.box[3]!)] });
     }
     return { cells: out, seen: p.seen.reduce((a, b) => a + b, 0) };
+  },
+  /**
+   * Normály výřezu, dva bajty na pixel, řádky shora. Průměr ze čtyř vzorků ve stejné
+   * hloubce jako střed pixelu: úzká hrana obrubníku tak neudělá řadu tmavých bodů.
+   */
+  async normals(x: number, y: number, size: number) {
+    const near = (0.45 / (range.hi.value - range.lo.value)) * 65534, out = new Uint16Array(size * size);
+    const deep = (v: Uint8Array, i: number) => (v[i]! << 8) | v[i + 1]!;
+    const mid = data(model!.group, x, y, size, 1, DEPTH_PASS), one = data(model!.group, x, y, size, 1, NORMAL_PASS);
+    for (let b = 0; b < 2; b++) for (let a = 0; a < 2; a++) {
+      const X = 2 * x + a * size, Y = 2 * y + b * size, d = data(model!.group, X, Y, size, 2, DEPTH_PASS), n = data(model!.group, X, Y, size, 2, NORMAL_PASS), H = size / 2;
+      for (let r = 0; r < H; r++) for (let c = 0; c < H; c++) {
+        const o = (b * H + r) * size + a * H + c, q = ((size - 1 - (b * H + r)) * size + a * H + c) * 4, D = deep(mid, q);
+        let v = one[q]! | (one[q + 1]! << 8);
+        if (D) {
+          const s = [0, 0, 0];
+          for (const [i, j] of [[0, 0], [1, 0], [0, 1], [1, 1]] as const) {
+            const k = ((size - 1 - (2 * r + j)) * size + 2 * c + i) * 4, e = deep(d, k);
+            if (e && Math.abs(e - D) < near) decodeNormal(n[k]! | (n[k + 1]! << 8)).forEach((w, t) => { s[t]! += w; });
+          }
+          if (Math.hypot(...s) > 0.3) v = encodeNormal(s as unknown as readonly [number, number, number]);
+        }
+        out[o] = v;
+      }
+    }
+    await send(`normaly?x=${x}&y=${y}&w=${size}&h=${size}`, new Uint8Array(out.buffer));
+  },
+  /**
+   * Vrhače stínů: trojúhelníky zjednodušené scény, které na své dráze vidí slunce
+   * aspoň v jednom ze `count` směrů. Nezávisí na kameře, obsahují i odvrácené zdi a střechy.
+   */
+  async casters(count: number, size: number, step: number) {
+    const p = proxy!, seen = new Uint8Array(p.count), eye = new THREE.OrthographicCamera(), R = model!.shadowRadius, mid = model!.centre;
+    for (let k = 0; k < count; k++) {
+      const d = new THREE.Vector3(...shadowDir(SUNRISE + ((SUNSET - SUNRISE) * k) / (count - 1)));
+      // Půl pixelu posunu střídavě, aby úzké plochy nepropadly vždy stejným rastrem.
+      const o = ((k % 2) * R) / size;
+      Object.assign(eye, { left: -R + o, right: R + o, top: R + o, bottom: -R + o, near: 1, far: 4 * R });
+      eye.position.copy(mid).addScaledVector(d, 2 * R); eye.lookAt(mid); eye.updateProjectionMatrix(); eye.updateMatrixWorld();
+      const px = data(p.group, 0, 0, size, 1, ID_PASS, (i) => { meshId.value = p.first[i]!; }, eye);
+      for (let i = 0; i < px.length; i += 4) { const q = px[i]! | (px[i + 1]! << 8) | (px[i + 2]! << 16); if (q) seen[q - 1] = 1; }
+    }
+    const key = new Map<string, number>(), pos: number[] = [], idx: number[] = [], v = new THREE.Vector3();
+    p.meshes.forEach((m, k) => {
+      const a = m.geometry.attributes.position as THREE.BufferAttribute;
+      for (let t = 0; t < a.count / 3; t++) {
+        if (!seen[p.first[k]! + t]) continue;
+        const ix = [0, 1, 2].map((i) => { v.fromBufferAttribute(a, t * 3 + i).applyMatrix4(m.matrixWorld); const w = [Math.round(v.x / step), Math.round(v.y / step), Math.round(v.z / step)], s = w.join(); let n = key.get(s); if (n === undefined) { n = pos.length / 4; key.set(s, n); pos.push(...w, 0); } return n; });
+        if (ix[0] !== ix[1] && ix[1] !== ix[2] && ix[0] !== ix[2]) idx.push(...ix);
+      }
+    });
+    if (pos.some((q) => Math.abs(q) > 32767)) throw new Error('Vrhače stínů přesahují rozsah 16 bitů.');
+    const vertices = pos.length / 4, head = new Uint32Array([vertices, idx.length]), P = Int16Array.from(pos), I = vertices > 65535 ? Uint32Array.from(idx) : Uint16Array.from(idx);
+    const body = new Uint8Array(8 + P.byteLength + I.byteLength);
+    body.set(new Uint8Array(head.buffer), 0); body.set(new Uint8Array(P.buffer), 8); body.set(new Uint8Array(I.buffer), 8 + P.byteLength);
+    await send('bunka?id=vrhace', body);
+    const box = [0, 1, 2].map((c) => { let lo = Infinity, hi = -Infinity; for (let i = c; i < pos.length; i += 4) { lo = Math.min(lo, pos[i]!); hi = Math.max(hi, pos[i]!); } return [lo * step, hi * step]; });
+    return { vertices, triangles: idx.length / 3, box };
+  },
+  /**
+   * Přepne scénu na barevný základ: jen barva povrchu s kresbou, patinou a spárami, bez
+   * slunce, nebe, odlesků a tónování. Volá se až po upečení denního obrazu, který se nemění.
+   */
+  prepareBase() {
+    renderer.toneMapping = THREE.NoToneMapping;
+    const done = new Set<THREE.Material>(), HOOK = '#include <opaque_fragment>';
+    model!.group.traverse((o) => {
+      if (!(o instanceof THREE.Mesh)) return;
+      for (const m of [o.material].flat() as THREE.Material[]) {
+        if (done.has(m)) continue;
+        done.add(m);
+        const key = m.customProgramCacheKey(), before = m.onBeforeCompile;
+        m.onBeforeCompile = (s, r) => {
+          before.call(m, s, r);
+          if (!s.fragmentShader.includes(HOOK)) throw new Error('Three.js změnil shader materiálu, upravte src/bake.ts.');
+          s.fragmentShader = s.fragmentShader.replace(HOOK, `outgoingLight=diffuseColor.rgb*(1.-metalnessFactor);\n${HOOK}`);
+        };
+        m.customProgramCacheKey = () => `${key}|zaklad`;
+        m.needsUpdate = true;
+      }
+    });
   },
   ways: () => planWays(model!.district!),
   buildings: () => model!.district!.buildings ?? [],

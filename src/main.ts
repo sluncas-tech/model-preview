@@ -46,6 +46,7 @@ if (params.get('holy') === '1') $('panel').style.display = 'none';
 let load: readonly [number, number] = parseLoad(params.get('zatez'));
 const frozen = params.has('cas') ? Number(params.get('cas')) || 0 : null;
 let actors: SceneActors | null = null;
+let hour = params.has('hodina') ? Number(params.get('hodina')) || 0 : null;
 function parseLoad(v: string | null): readonly [number, number] {
   const q = /^(\d{1,3})-(\d{1,3})$/.exec(v ?? '');
   return q ? [Number(q[1]), Number(q[2])] : LOADS[0]!;
@@ -77,6 +78,8 @@ function applyLight(redraw = true): void {
   $('night').textContent = night ? 'Den' : 'Noc';
   model?.materials.setNight(night);
   rig.setNight(night);
+  // Srovnání s denním cyklem 2D klienta; parametr `hodina` má přednost před dnem a nocí.
+  if (hour !== null && model) { const l = rig.setHour(hour, model); if (actors) actors.lighting = l; }
   // Ve dne se světla vypnou úplně, aby je shader nepočítal.
   lamps.forEach((l) => (l.visible = night));
   if (redraw) draw();
@@ -88,6 +91,7 @@ function syncUrl(): void {
   if (night) q.set('noc', '1');
   if (load[0] + load[1] > 0) q.set('zatez', load.join('-'));
   if (frozen !== null) q.set('cas', String(frozen));
+  if (hour !== null) q.set('hodina', String(hour));
   history.replaceState(null, '', `?${q}`);
 }
 
@@ -282,6 +286,6 @@ async function runMeasurement(): Promise<void> {
 }
 
 // Přístup z konzole a pro automatické ověření.
-Object.assign(window, { preview: { view, scene, rebuild, fit, fixed, THREE, renderer, setMaterial, setStones, lookAt, layPaving, planWays, get actors() { return actors; }, get paving() { return paving; }, get model() { return model; } } });
+Object.assign(window, { preview: { view, scene, rebuild, fit, fixed, THREE, renderer, setMaterial, setStones, lookAt, setHour(h: number) { hour = h; applyLight(); }, layPaving, planWays, get actors() { return actors; }, get paving() { return paving; }, get model() { return model; } } });
 if (measuring) await runMeasurement();
 if (params.get('trasa') === '1') await runTour();

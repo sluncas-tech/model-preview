@@ -33,6 +33,8 @@ export interface Manifest {
   /** Identifikační mapa domů (viz ids.ts): kde soubor není, je v dlaždici jen pozadí. */
   ids?: { path: string; bytes: number[]; present: string[][]; most: number[] };
   objects?: Logical[];
+  /** Denní cyklus (05D1a): barevný základ bez světla, normály povrchu a geometrie, která vrhá stíny. */
+  sunlight?: { base: { path: string; bytes: number[] }; normals: { path: string; bytes: number[] }; casters: { path: string; step: number; vertices: number; triangles: number; box: [number, number][]; bytes: number; raw: number } };
   environment: Record<string, string>; timing: Record<string, number>; raw: Record<string, number>;
 }
 

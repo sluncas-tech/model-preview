@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { shadowDir, sunAt, toneAt } from './mapa/sun';
 import type { StreetModel } from './scene';
 
 /** Nebe, slunce a nastavení rendereru. Sdílí je 3D náhled i baker, aby obraz vycházel stejně. */
@@ -25,6 +26,18 @@ export class Rig {
       sun.color.set(0xffe3b8); sun.intensity = 3.9;
       renderer.toneMappingExposure = 0.92;
     }
+  }
+  /** Slunce a tónování v dané hodině stejně jako ve 2D klientovi (iterace 05D1a). Síla i expozice už jsou v barvách. */
+  setHour(hour: number, model: StreetModel): { dir: readonly [number, number, number]; tone: ReturnType<typeof toneAt> } {
+    const { sky, sun, renderer } = this, tone = toneAt(sunAt(hour).altitude), dir = shadowDir(hour);
+    sky.color.setRGB(...tone.sky); sky.groundColor.setRGB(...tone.ground); sky.intensity = 1;
+    sun.color.setRGB(...tone.sun); sun.intensity = 1;
+    renderer.toneMappingExposure = 1;
+    const R = model.shadowRadius, c = sun.shadow.camera;
+    sun.position.copy(model.centre).addScaledVector(new THREE.Vector3(...dir), 86);
+    Object.assign(c, { top: R, bottom: -R, near: 86 - 1.7 * R, far: 86 + 1.8 * R });
+    c.updateProjectionMatrix();
+    return { dir, tone };
   }
   /** Slunce a mapa stínů pokryjí celý model; na výřezu kamery nezávisí. */
   place(model: StreetModel): void {

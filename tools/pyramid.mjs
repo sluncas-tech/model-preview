@@ -1,4 +1,5 @@
 import { GUTTER, TILE } from '../src/mapa/grid.ts';
+import { decodeNormal, encodeNormal } from '../src/mapa/normals.ts';
 
 /**
  * Jedna úroveň obrazu jako řídká mřížka surových dlaždic (RGBA, barva násobená
@@ -142,6 +143,26 @@ export function reduceDepth(level) {
     for (let y = 0; y < H; y++) for (let x = 0; x < H; x++) {
       const q = 2 * y * TILE + 2 * x, a = t[q], b = t[q + 1], c = t[q + TILE], d = t[q + TILE + 1];
       o[(oy + y) * TILE + ox + x] = Math.max(Math.min(Math.max(a, b), Math.max(c, d)), Math.min(a, b), Math.min(c, d));
+    }
+  }
+  return out;
+}
+/**
+ * Poloviční úroveň normál: průměr těch pixelů ze čtyř, které leží ve stejné hloubce
+ * jako pixel vybraný pro poloviční hloubku. Normála tak patří témuž povrchu.
+ */
+export function reduceNormals(level, depth) {
+  const out = new DepthLevel(level.w >> 1, level.h >> 1), H = TILE / 2, NEAR = 250; // asi 45 cm
+  for (const [k, t] of level.tiles) {
+    const i = k % level.cols, j = Math.floor(k / level.cols), d = depth.tile(i, j);
+    if (i >> 1 >= out.cols || j >> 1 >= out.rows || !d) continue;
+    const o = out.tile(i >> 1, j >> 1, true), ox = (i & 1) * H, oy = (j & 1) * H;
+    for (let y = 0; y < H; y++) for (let x = 0; x < H; x++) {
+      const q = 2 * y * TILE + 2 * x, at = [q, q + 1, q + TILE, q + TILE + 1], [a, b, c, e] = at.map((p) => d[p]);
+      const mid = Math.max(Math.min(Math.max(a, b), Math.max(c, e)), Math.min(a, b), Math.min(c, e)), same = at.filter((p) => d[p] && Math.abs(d[p] - mid) < NEAR);
+      let v = t[same[0] ?? q];
+      if (same.some((p) => t[p] !== v)) { const s = [0, 0, 0]; for (const p of same) decodeNormal(t[p]).forEach((w, n) => { s[n] += w; }); if (Math.hypot(...s) > 0.1) v = encodeNormal(s); }
+      o[(oy + y) * TILE + ox + x] = v;
     }
   }
   return out;

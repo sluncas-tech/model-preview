@@ -67,6 +67,8 @@ Scéna, seed, materiály i noční režim jsou v adrese, například `?scena=ctv
 | `tests/` | technické testy (`npm test`) |
 | `src/mapa/models.ts`, `traffic.ts`, `actorShader.ts` | iterace 05B: modely, pohyb a shader objektů, společné pro 2D i 3D |
 | `src/mapa/objects.ts`, `occluder.ts`, `depth.ts` | iterace 05B: kreslení objektů ve 2D, metoda B a kodek hloubky metody A |
+| `src/mapa/sun.ts`, `states.ts` | iterace 05D1a: dráha slunce, tónování a rozvrh stínových stavů, bez závislostí |
+| `src/mapa/sunlight.ts`, `normals.ts` | iterace 05D1a: mapy stínů, přepočet světla po dlaždicích, zápis normál |
 | `src/mapa/ids.ts`, `marks.ts`, `picker.ts` | iterace 05C: identifikační mapa, barvy označení, výběr podle viditelnosti |
 | `src/mapa/selection.ts`, `tap.ts` | iterace 05C: stav výběru s testovacím panelem, rozlišení klepnutí a posunu |
 | `src/ways.ts`, `src/actors.ts` | iterace 05B: trasy z plánu čtvrti a tytéž objekty ve 3D referenci |
@@ -172,7 +174,7 @@ npm run mapa                      # server, vypíše adresy pro počítač i tel
 - **Počítač:** `http://localhost:4180/mapa.html`, 3D reference je na `http://localhost:4180/`.
 - **Telefon:** musí být ve stejné síti. Otevřete adresu, kterou `npm run mapa` vypíše u řádku „z telefonu“. Při prvním spuštění Windows nabídne povolení Node.js ve firewallu, stačí soukromá síť.
 - Sady zná i `npm run dev` a `npm run preview`. Server spuštěný před stažením iterace 05A je nutné spustit znovu.
-- **Sady** se ukládají do `../model-preview-podklady/iterace-05c/sady`, mimo repozitář. Jinou složku určí `--sady <cesta>` nebo proměnná `SADY`, u obou příkazů stejně.
+- **Sady** se ukládají do `../model-preview-podklady/iterace-05d1a/sady`, mimo repozitář. Jinou složku určí `--sady <cesta>` nebo proměnná `SADY`, u obou příkazů stejně.
 - **Prohlížeč pro pečení** je nainstalovaný Chrome nebo Edge. Jiný určí `--prohlizec <cesta>`. Všechny volby vypíše `npm run bake -- --help`.
 
 Adresa 2D prohlížeče bere `sada`, `u`, `v` (střed pohledu), `m` (px/m), `cache` (strop v MB) a `holy=1` (bez ovládání). Parametry `u`, `v`, `m` a `holy` zná i 3D náhled, takže lze otevřít přesně stejný výřez.
@@ -278,6 +280,44 @@ Parametry adresy: `vyber=dum-3`, `chodec-12` nebo `vuz-4`, `rodiny=3:1,5:2` (ID 
 
 Nabídka „Testy“, položka „Výběr a rodiny, A a B“: stejná trasa jako v iteraci 05B se 100 + 30 a 200 + 60 objekty, s vybraným domem a několika označenými. Po trase se změří 48 výběrů za běhu, 5 výběrů na místě bez načtených dat a počet skutečně viditelných objektů. Zpracování a čekání na data jsou ve výsledku zvlášť. Dosavadní srovnání běží bez označení, aby šlo porovnat s iterací 05B.
 
+## Denní cyklus a sluneční stíny (iterace 05D1a)
+
+![Ráno, poledne, odpoledne, podvečer, soumrak a noc](docs/iterace-05d1a/01-den-collina-1934.jpg)
+
+Prohlížeč se otevře s denním cyklem. Panel vlevo dole má posuvník času, spuštění dne ve třech rychlostech, azimut a výšku slunce, vypnutí stínů a zastavení jejich přepočtu. Původní upečený obraz zůstal v nabídce „původní obraz“ a vychází stejně jako v iteraci 05C. Tlačítko „Skrýt panely“ uvolní výhled na telefonu.
+
+Starší sady cyklus nenabízejí, upečte je znovu příkazem `npm run bake`.
+
+### Co se peče
+
+Poloha slunce se nepředpočítává. Baker k dosavadním datům přidá:
+
+- `zaklad/`: barevný obraz bez slunce, oblohy a stínů. Zůstává barva povrchu, kresba, spáry a patina.
+- `normaly/`: natočení povrchu v každém pixelu, 2 × 8 bitů. Bez něj nejde poznat, které stěny jsou ke slunci přivrácené. Dopočet z hloubky by byl na hranách a střešních taškách nespolehlivý.
+- `vrhace.bin`: zjednodušené město, asi 140 tisíc trojúhelníků. Geometrie metody B nestačí, protože obsahuje jen plochy viditelné z kamery a chybí jí odvrácené zdi a střechy. Vybírají se trojúhelníky, které na své dráze vidí slunce.
+
+### Jak to běží
+
+1. Z vrhačů se ve směru slunce vykreslí mapa stínů 2048 × 2048.
+2. Pro každý pixel dlaždice se z hloubky spočítá místo ve městě a z mapy stínů, jestli na něj svítí slunce. Výsledek se uloží do textury světla té dlaždice. Přepočítají se nejvýš tři dlaždice za snímek, nejdřív viditelné.
+3. Běžný snímek jen násobí základ: slunce z textury světla plus obloha podle natočení plochy. Sčítá se v lineárním světle, takže další světla půjde přidat jako další sčítanec.
+
+Textura světla má místo na tři stavy. Dva se prolínají, třetí se mezitím počítá, a starý zůstává do dokončení nového. Prolíná se intenzita, ne hloubka. Stav patří městu, ne výřezu, proto s ním posun ani přiblížení nehnou a stíny vrhají i domy mimo obraz. Dlaždice bez platného světla se neukáže, zastoupí ji hrubší úroveň.
+
+**Jak často:** nový stav vznikne, když se konec stínu osmimetrového domu posune o půl metru plus 3 % své délky. V poledne je to asi po čtvrt hodině, při nízkém slunci po několika minutách. Při zrychleném dni jsou stavy od sebe nejméně 0,45 s skutečného času. Ruční skok se prolne za čtvrt sekundy a skončí přesně ve zvoleném čase.
+
+**Obzor:** přímé světlo mezi 5° a obzorem slábne do nuly. Směr pro stíny neklesne pod 4°, jinak by se stíny protáhly do nekonečna. Dráha je parametrická, pro 43° severní šířky a začátek května: východ 5.02, západ 18.57.
+
+Metody A a B dál určují jen to, co zakrývá chodce a vozidla. Denní cyklus potřebuje hloubku dlaždic i vrhače v obou. Chodci a vozidla mají společné tónování, stín domu na ně nedopadá.
+
+Parametry adresy: `svetlo=puvodni`, `hodina=15.5`, `bezi=1`, `den=60|240|1440` (sekund na den), `stiny=0`, `prepocet=0`, `mapa=1024|2048|4096`. 3D reference bere `hodina` také: `index.html?hodina=15.5`.
+
+Tónování je v tabulce `KEYS` v `src/mapa/sun.ts`, hustota stavů ve funkci `allowed` tamtéž a konstantě `LEAST` v `states.ts`.
+
+### Test
+
+Nabídka „Testy“, položka „Denní cyklus a stíny“: devět běhů na stejné trase s vybraným domem a rodinami. Srovnává původní obraz, stojící čas, den za minutu a den bez stínů, v metodách A a B. Výsledek odděluje snímky s mapou stínů, s přepočtem dlaždic a bez přepočtu, k tomu uvádí překlad programů, první stav a paměť. Dosavadní testy běží nad původním obrazem, aby šly porovnat se staršími iteracemi.
+
 ## Známá omezení
 
 - Schéma obou čtvrtí je pevné. Seed mění rozměry, tvar os a parcely, ne počet a propojení ulic.
@@ -294,6 +334,8 @@ Nabídka „Testy“, položka „Výběr a rodiny, A a B“: stejná trasa jako
 - Zaparkovaná auta jsou součástí statické scény, proto jsou i v předpečeném obraze.
 - Průjezd domem je v modelu zezadu zazděný: otvor se do zkosené zadní zdi nevejde. Chodci v něm proto jen zajdou pod dům a vrátí se.
 - U seedu `roma` stojí kostel přes schodiště Gradonata. Trasa chodců je tam rozdělená na dva úseky.
+- Denní cyklus: tenké sloupky lamp a mříže vrhají při mapě stínů 2048 slabší stín než ve 3D, přesnější je `mapa=4096`. Odlesky na skle a kovu v něm chybí.
+- Při dni za minutu a nízkém slunci se dlouhé stíny posouvají o metry, prolnutí je tam vidět jako rozostření.
 - Ze statické scény lze vybrat jen domy a kostel, ne zaparkovaná auta, stánky nebo kašnu.
 - Číslo chodce nebo vozidla platí jen pro jednu zátěž, její změna výběr objektu zruší.
 - Chodci nevnímají vstupní schody a sudy na chodníku, místy jimi projdou nohama.

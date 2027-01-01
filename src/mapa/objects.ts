@@ -1,4 +1,4 @@
-import { ACTOR_FS, ACTOR_GLSL, BLOB_FS, BLOB_GLSL, BLOB_SIZE, FLAT } from './actorShader.ts';
+import { ACTOR_DAY, ACTOR_FS, ACTOR_GLSL, BLOB_FS, BLOB_GLSL, BLOB_SIZE, FLAT } from './actorShader.ts';
 import { PX_PER_M, project, type Camera } from './grid.ts';
 import { WORLD_GLSL, program, uniforms } from './gl.ts';
 import { CHOSEN } from './marks.ts';
@@ -21,7 +21,9 @@ const PICK_FS = `precision highp float; precision highp int; flat in int vId; ou
 /** Chodci a vozy: jedna sdílená geometrie na druh a jedno vykreslení všech kusů najednou. */
 export class Objects {
   private batches: Batch[] = [];
-  private body!: { p: WebGLProgram; u: Record<'uCam' | 'uDepth' | 'uFlat' | 'uChosen', WebGLUniformLocation | null> };
+  private body!: { p: WebGLProgram; u: Record<'uCam' | 'uDepth' | 'uFlat' | 'uChosen' | 'uSunDir' | 'uSunTone' | 'uSkyTone' | 'uGroundTone', WebGLUniformLocation | null> };
+  /** Globální světlo objektů; místní osvětlení a vlastní stíny zatím nemají. */
+  lighting: typeof ACTOR_DAY = ACTOR_DAY;
   private who!: { p: WebGLProgram; u: Record<'uCam' | 'uDepth' | 'uFlat' | 'uBase', WebGLUniformLocation | null> };
   private ring!: { p: WebGLProgram; u: Record<'uCam' | 'uDepth' | 'uPos' | 'uDir' | 'uSize', WebGLUniformLocation | null>; vao: WebGLVertexArrayObject };
   /** Vybraný objekt; zvýrazní se kroužkem a žlutým nádechem. */
@@ -35,7 +37,7 @@ export class Objects {
   constructor(private gl: WebGL2RenderingContext) { this.init(); }
   init(): void {
     const gl = this.gl, a = program(gl, `${ACTOR_GLSL}${WORLD_GLSL}uniform int uChosen; void main(){ gl_Position=screen(actor()); if(gl_InstanceID==uChosen) vColour=1.-(1.-vColour)*(1.-${YELLOW}*${CHOSEN.strength.toFixed(2)}); }`, ACTOR_FS, NAMES), b = program(gl, `${BLOB_GLSL}${WORLD_GLSL}void main(){ gl_Position=screen(blob()); }`, BLOB_FS, ['aCorner', 'iPos', 'iDir']);
-    this.body = { p: a, u: uniforms(gl, a, ['uCam', 'uDepth', 'uFlat', 'uChosen']) };
+    this.body = { p: a, u: uniforms(gl, a, ['uCam', 'uDepth', 'uFlat', 'uChosen', 'uSunDir', 'uSunTone', 'uSkyTone', 'uGroundTone']) };
     const w = program(gl, `${ACTOR_GLSL}${WORLD_GLSL}uniform int uBase; flat out int vId; void main(){ gl_Position=screen(actor()); vId=uBase+gl_InstanceID+1; }`, PICK_FS, NAMES), r = program(gl, RING_VS, RING_FS);
     this.who = { p: w, u: uniforms(gl, w, ['uCam', 'uDepth', 'uFlat', 'uBase']) };
     this.ring = { p: r, u: uniforms(gl, r, ['uCam', 'uDepth', 'uPos', 'uDir', 'uSize']), vao: gl.createVertexArray()! };
@@ -154,6 +156,7 @@ export class Objects {
     gl.useProgram(this.body.p);
     gl.uniform4f(this.body.u.uCam, ...cam);
     gl.uniform3f(this.body.u.uDepth, range.lo, range.hi, bias);
+    gl.uniform3f(this.body.u.uSunDir, ...this.lighting.dir); gl.uniform3f(this.body.u.uSunTone, ...this.lighting.tone.sun); gl.uniform3f(this.body.u.uSkyTone, ...this.lighting.tone.sky); gl.uniform3f(this.body.u.uGroundTone, ...this.lighting.tone.ground);
     gl.enable(gl.CULL_FACE); gl.cullFace(gl.BACK);
     for (const b of this.batches) if (b.shown) {
       gl.uniform1i(this.body.u.uFlat, (b.car ? FLAT.car : 0) | (this.mask ? FLAT.mask : 0));

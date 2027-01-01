@@ -31,7 +31,7 @@ export function summarize(intervals: readonly number[], work: readonly number[])
   return { frames: intervals.length, seconds: r(sum / 1000), fps: r((intervals.length * 1000) / Math.max(1, sum)), median: r(quantile(intervals, 0.5)), p95: r(quantile(intervals, 0.95)), max: r(Math.max(0, ...intervals)), over20: over(20), over34: over(34), workMedian: r(quantile(work, 0.5)), workP95: r(quantile(work, 0.95)) };
 }
 /** Projede trasu po snímcích prohlížeče. Poloha závisí na čase, takže pomalé zařízení snímky vynechá, ne zpomalí. */
-export function runRoute(frame: (p: { u: number; v: number; pxm: number }, t: number) => void): Promise<FrameReport> {
+export function runRoute(frame: (p: { u: number; v: number; pxm: number }, t: number) => void, raw?: { intervals: number[]; work: number[] }): Promise<FrameReport> {
   return new Promise((done) => {
     const intervals: number[] = [], work: number[] = [];
     let start = -1, last = -1;
@@ -39,7 +39,7 @@ export function runRoute(frame: (p: { u: number; v: number; pxm: number }, t: nu
       if (start < 0) start = now; else intervals.push(now - last);
       last = now;
       const t = (now - start) / 1000;
-      if (t >= ROUTE_SECONDS) return done(summarize(intervals, work));
+      if (t >= ROUTE_SECONDS) { if (raw) Object.assign(raw, { intervals, work }); return done(summarize(intervals, work)); }
       const w = performance.now();
       frame(routeAt(t), t);
       work.push(performance.now() - w);

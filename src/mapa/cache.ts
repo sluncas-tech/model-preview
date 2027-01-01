@@ -28,5 +28,7 @@ export class Lru<T> {
     this.peak = Math.max(this.peak, this.map.size);
     return true;
   }
+  /** Projde obsah bez vlivu na pořadí. */
+  each(f: (v: T, k: string) => void): void { for (const [k, v] of this.map) f(v, k); }
   clear(): void { for (const v of this.map.values()) this.free(v); this.map.clear(); }
 }
