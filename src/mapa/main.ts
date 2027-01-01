@@ -323,6 +323,8 @@ interface Recount { stavu: number; dlazdic: number; snimkySMapou: Frames; snimky
 type Light = 'puvodni' | 'stoji' | 'cyklus' | 'bezStinu';
 const LIGHT_NAME: Record<Light, string> = { puvodni: 'původní obraz', stoji: 'čas stojí', cyklus: 'den za minutu', bezStinu: 'den za minutu bez stínů' };
 const ROUTE_RATE = 24 / 60, ROUTE_HOUR = 5;
+/** Běžel den, když se spustilo měření „Toto nastavení“? */
+let running = false;
 /** data = čekání na dlaždici nebo geometrii, zpracovani = vyhodnocení po načtení, obraz = od klepnutí po snímek se zvýrazněním. */
 interface PickReport { vzorku: number; nedokonceno: number; domy: number; objekty: number; pozadi: number; zpracovani: Spread; obraz: Spread; studene: { vzorku: number; data: Spread; obraz: Spread } }
 /** Objekty, po kterých na obrazovce opravdu něco zbylo; veVyrezu proti tomu počítá i ty schované za domy. */
@@ -342,7 +344,7 @@ async function pass(light: Light | null = null): Promise<Pass> {
   const people: number[] = [], cars: number[] = [], calls: number[] = [], tris: number[] = [];
   timer.samples = [];
   timer.enabled = true;
-  const raw = { intervals: [] as number[], work: [] as number[] }, did: number[] = [], lit = cycling && sun ? sun : null, rate = lit && (light === 'cyklus' || light === 'bezStinu' || (!light && lit.rate)) ? ROUTE_RATE : 0;
+  const raw = { intervals: [] as number[], work: [] as number[] }, did: number[] = [], lit = cycling && sun ? sun : null, rate = lit && (light === 'cyklus' || light === 'bezStinu' || (!light && running)) ? ROUTE_RATE : 0;
   if (lit) { lit.clearStats(); lit.rate = rate; if (rate) lit.hour = ROUTE_HOUR; }
   map!.composing = () => timer.begin();
   const r = await runRoute((p, t) => {
@@ -430,7 +432,7 @@ async function measure(next: Method, count: Load, picks = false, light: Light | 
   const sunMemory = cycling && sun ? sun.memory : { mapy: 0, geometrie: 0 }, perTile = cycling ? NORMAL_BYTES + LIGHT_BYTES : 0;
   const textures = mb(map!.cache.peak * map!.tileBytes), geometry = mb(occluder && method === 'B' ? occluder.peak : 0), models = mb(objects.count ? objects.memory : 0);
   const stats = { peak: map!.cache.peak, evicted: map!.cache.evicted, bitmaps: map!.peakBitmaps }, seen = light === 'cyklus' && objects.count ? { viditelne: await measureSeen() } : {}, extra = picks && selection.ready && objects.count ? { vyber: await measurePicks(), viditelne: await measureSeen() } : {};
-  return { metoda: method, chodcu: count[0], vozidel: count[1], svetlo: light ? LIGHT_NAME[light] : cycling ? `denní cyklus${sun!.shadows ? '' : ' bez stínů'}` : LIGHT_NAME.puvodni, oznaceni: marked, studena, zahrata, ...seen, ...extra, pamet: { dlazdicNejvic: stats.peak, strop: map!.cache.limit, vyrazeno: stats.evicted, rozbalenychObrazuNejvic: stats.bitmaps, texturyMB: round(textures, 1), pomocnaGeometrieMB: round(geometry, 2), objektyMB: round(models, 2), texturyZvyrazneniMB: round(masks, 1), mapyIdMB: round(index, 1), zTohoNormalyASvetloMB: round(mb(stats.peak * perTile), 1), mapyStinuMB: round(mb(sunMemory.mapy), 1), vrhaceStinuMB: round(mb(sunMemory.geometrie), 2), grafickaMB: round(textures + geometry + models + masks + mb(sunMemory.mapy + sunMemory.geometrie), 1), celkemMB: round(textures + geometry + models + masks + index + mb(sunMemory.mapy + sunMemory.geometrie), 1) } };
+  return { metoda: method, chodcu: count[0], vozidel: count[1], svetlo: light ? LIGHT_NAME[light] : cycling ? `${running ? LIGHT_NAME.cyklus : LIGHT_NAME.stoji}${sun!.shadows ? '' : ' bez stínů'}` : LIGHT_NAME.puvodni, oznaceni: marked, studena, zahrata, ...seen, ...extra, pamet: { dlazdicNejvic: stats.peak, strop: map!.cache.limit, vyrazeno: stats.evicted, rozbalenychObrazuNejvic: stats.bitmaps, texturyMB: round(textures, 1), pomocnaGeometrieMB: round(geometry, 2), objektyMB: round(models, 2), texturyZvyrazneniMB: round(masks, 1), mapyIdMB: round(index, 1), zTohoNormalyASvetloMB: round(mb(stats.peak * perTile), 1), mapyStinuMB: round(mb(sunMemory.mapy), 1), vrhaceStinuMB: round(mb(sunMemory.geometrie), 2), grafickaMB: round(textures + geometry + models + masks + mb(sunMemory.mapy + sunMemory.geometrie), 1), celkemMB: round(textures + geometry + models + masks + index + mb(sunMemory.mapy + sunMemory.geometrie), 1) } };
 }
 const startInfo = (): StartInfo => ({ prvniObraz: Math.round(start.first), uplny: Math.round(start.full), pozadavku: traffic().n, MB: round(mb(traffic().b)) });
 /** Trasa s vybraným domem a několika rodinami; po ní se změří rychlost výběru a skutečně viditelné objekty. */
@@ -471,6 +473,7 @@ async function test(stage: string): Promise<void> {
   const keep = [method, load] as const, restore = selection.save(), light = { on: cycling, shadows: sun?.shadows ?? true, hold: sun?.hold ?? false, hour: sun?.hour ?? 0, rate: sun?.rate ?? 0 };
   // Dosavadní srovnání běží bez označení, aby šlo porovnat s iterací 05B.
   if (PLANS[stage]) { selection.preset(stage === PICK_PLAN || stage === SUN_PLAN); if (stage !== SUN_PLAN) illuminate(false); }
+  running = light.on && light.rate > 0;
   if (sun) sun.rate = 0;
   say('Měří se…');
   await settled();
