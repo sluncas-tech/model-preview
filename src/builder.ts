@@ -8,7 +8,8 @@ const SCRATCH = new THREE.Color();
 const Q = new Array<number>(12).fill(0);
 const ORDER = [0, 3, 6, 0, 6, 9] as const;
 
-interface Bucket { mat: THREE.Material; pos: number[]; nor: number[]; col: number[]; }
+/** runs: od kterého vrcholu platí která značka objektu. */
+interface Bucket { mat: THREE.Material; pos: number[]; nor: number[]; col: number[]; runs: [from: number, tag: number][]; }
 
 /**
  * Sběrač geometrie. Díly se zapisují v lokálních souřadnicích aktuální
@@ -20,6 +21,8 @@ export class Builder {
   private m = new THREE.Matrix4();
   private stack: THREE.Matrix4[] = [];
   private plasterRange: [number, number] = [-99, 999];
+  /** Značka objektu, ke kterému patří následující geometrie (dům, kostel); 0 = pozadí. Geometrii nemění. */
+  tag = 0;
 
   /**
    * proxy: pomocná geometrie pro zakrývání. Střechy jsou hladké, koruny tvoří jednoduchá
@@ -50,7 +53,8 @@ export class Builder {
   private bucket(kind: Surface): Bucket {
     const mat = kind === 'plaster' ? this.mats.get(kind, ...this.plasterRange) : this.mats.get(kind);
     let b = this.buckets.get(mat);
-    if (!b) this.buckets.set(mat, (b = { mat, pos: [], nor: [], col: [] }));
+    if (!b) this.buckets.set(mat, (b = { mat, pos: [], nor: [], col: [], runs: [] }));
+    if (b.runs[b.runs.length - 1]?.[1] !== this.tag) b.runs.push([b.pos.length / 3, this.tag]);
     return b;
   }
 
@@ -186,6 +190,7 @@ export class Builder {
   /** Samostatný objekt (cedule s texturou) v aktuální soustavě. */
   object(o: THREE.Object3D): void {
     o.applyMatrix4(this.m);
+    o.userData.runs = [[0, this.tag]];
     this.group.add(o);
   }
 
@@ -200,6 +205,7 @@ export class Builder {
       mesh.castShadow = kind !== 'pane' && kind !== 'bulb';
       mesh.receiveShadow = kind !== 'bulb';
       mesh.name = kind;
+      mesh.userData.runs = b.runs;
       this.group.add(mesh);
     }
     this.buckets.clear();

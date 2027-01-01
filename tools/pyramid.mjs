@@ -112,6 +112,26 @@ export class DepthLevel {
     }
   }
 }
+/**
+ * Poloviční úroveň identifikační mapy: ID, které mají ze čtyř pixelů nejčastěji.
+ * Při shodě vyhraje vyšší, tedy objekt před pozadím. ID se nikdy nemíchají.
+ */
+export function reduceIds(level) {
+  const out = new DepthLevel(level.w >> 1, level.h >> 1), H = TILE / 2;
+  const pick = (a, b, c, d) => {
+    const n = (v) => (a === v) + (b === v) + (c === v) + (d === v);
+    let best = a;
+    for (const v of [b, c, d]) { const k = n(v) - n(best); if (k > 0 || (k === 0 && v > best)) best = v; }
+    return best;
+  };
+  for (const [k, t] of level.tiles) {
+    const i = k % level.cols, j = Math.floor(k / level.cols);
+    if (i >> 1 >= out.cols || j >> 1 >= out.rows) continue;
+    const o = out.tile(i >> 1, j >> 1, true), ox = (i & 1) * H, oy = (j & 1) * H;
+    for (let y = 0; y < H; y++) for (let x = 0; x < H; x++) { const q = 2 * y * TILE + 2 * x; o[(oy + y) * TILE + ox + x] = pick(t[q], t[q + 1], t[q + TILE], t[q + TILE + 1]); }
+  }
+  return out;
+}
 /** Poloviční úroveň: ze čtyř pixelů druhý nejbližší. Hrany se tím nenafukují a prvek přes polovinu pixelu nezmizí. */
 export function reduceDepth(level) {
   const out = new DepthLevel(level.w >> 1, level.h >> 1), H = TILE / 2;

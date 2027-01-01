@@ -16,11 +16,17 @@
       <details id="tests">
         <summary>Testy</summary>
         <button id="test">Toto nastavení (1 min)</button>
+        <button id="comparePick">Výběr a rodiny, A a B (6 min)</button>
         <button id="compare">Srovnání A a B (3 min)</button>
         <button id="compareAll">Všechny zátěže (9 min)</button>
       </details>
     </header>
     <p id="status" role="status"></p>
+    <section id="pick" aria-label="Výběr objektu">
+      <p><strong id="picked" role="status"></strong><span id="where"></span></p>
+      <div id="families" role="group" aria-label="Testovací rodina" hidden></div>
+      <div id="tools"><button id="several">Označit více domů</button><label><input type="checkbox" id="glow" checked /> Zvýraznění</label></div>
+    </section>
     <section id="result" hidden>
       <pre id="report"></pre>
       <div><button id="save">Stáhnout JSON</button><button id="copy">Kopírovat</button><button id="close">Zavřít</button><span id="copied" role="status"></span></div>

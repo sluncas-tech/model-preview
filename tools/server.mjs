@@ -6,7 +6,7 @@ import { fileURLToPath } from 'node:url';
 
 export const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 /** Upečené sady leží mimo repozitář. Jinou složku určí proměnná SADY nebo --sady. */
-export const SETS = resolve(process.env.SADY ?? join(ROOT, '..', 'model-preview-podklady', 'iterace-05b', 'sady'));
+export const SETS = resolve(process.env.SADY ?? join(ROOT, '..', 'model-preview-podklady', 'iterace-05c', 'sady'));
 const TYPES = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript', '.css': 'text/css', '.json': 'application/json', '.webp': 'image/webp', '.png': 'image/png', '.svg': 'image/svg+xml' };
 
 /** Soubor uvnitř kořene, nebo null. Cesta ven z kořene neprojde. */

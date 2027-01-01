@@ -9,7 +9,8 @@ import { chromium } from 'playwright-core';
 import sharp from 'sharp';
 import { GUTTER, LEVELS, PX_PER_M, TILE, levelSize } from '../src/mapa/grid.ts';
 import { packDepth } from '../src/mapa/depth.ts';
-import { DepthLevel, RawLevel, reduce, reduceDepth, tileImage } from './pyramid.mjs';
+import { packIds } from '../src/mapa/ids.ts';
+import { DepthLevel, RawLevel, reduce, reduceDepth, reduceIds, tileImage } from './pyramid.mjs';
 import { ROOT, SETS, listen, option } from './server.mjs';
 
 if (process.argv.includes('--help')) {
@@ -49,16 +50,17 @@ const target = join(sets, id), temp = join(sets, `.${id}.tmp`);
 await rm(temp, { recursive: true, force: true });
 await mkdir(temp, { recursive: true });
 
-let top, probe = null, depthTop, depthProbe = null;
+let top, probe = null, depthTop, depthProbe = null, tagTop;
 const cellFiles = new Map();
 const { server, port } = await listen({ sets, extra: (req, res, next) => {
   const url = new URL(req.url, 'http://x');
   if (url.pathname.startsWith('/vzorek/')) { const b = samples.get(url.pathname.slice(8)); res.statusCode = b ? 200 : 404; res.end(b); return; }
-  if (req.method !== 'POST' || !['/peceni/vyrez', '/peceni/hloubka', '/peceni/bunka'].includes(url.pathname)) return next();
+  if (req.method !== 'POST' || !['/peceni/vyrez', '/peceni/hloubka', '/peceni/bunka', '/peceni/znacky'].includes(url.pathname)) return next();
   const [x, y, w, h] = ['x', 'y', 'w', 'h'].map((k) => Number(url.searchParams.get(k))), parts = [];
   req.on('data', (d) => parts.push(d)).on('end', () => {
     const px = Buffer.concat(parts);
     if (url.pathname === '/peceni/bunka') { cellFiles.set(url.searchParams.get('id'), px); res.end(); return; }
+    if (url.pathname === '/peceni/znacky') { tagTop.write(x, y, w, h, new Uint16Array(px.buffer.slice(px.byteOffset, px.byteOffset + px.length))); res.end(); return; }
     if (url.pathname === '/peceni/hloubka') {
       const v = new Uint16Array(px.buffer.slice(px.byteOffset, px.byteOffset + px.length));
       if (v.length !== w * h) { res.statusCode = 400; res.end(); return; }
@@ -195,6 +197,28 @@ try {
     }
   }
 
+  // ── Identifikační mapa (iterace 05C): který dům je v kterém pixelu ──
+  let identity;
+  if (!process.argv.includes('--bez-zakryti')) {
+    tagTop = new DepthLevel(...info.size);
+    await timed('idVykresleni', async () => { for (const [x, y] of chunks) await page.evaluate(([x, y, s]) => window.baker.tags(x, y, s), [x, y, step]); });
+    const maps = [tagTop];
+    await timed('idZmenseni', async () => { while (maps.length < LEVELS.length) maps.push(reduceIds(maps[maps.length - 1])); });
+    const byLevel = [], present = [], most = [], pixels = new Map();
+    for (const t of tagTop.tiles.values()) for (const v of t) if (v) pixels.set(v, (pixels.get(v) ?? 0) + 1);
+    for (const [l, level] of maps.entries()) {
+      const L = levels[l], dir = join(temp, 'id', String(L.px)), files = [], rows = Array.from({ length: L.rows }, () => Array(L.cols).fill('0'));
+      await mkdir(dir, { recursive: true });
+      let n = 0;
+      await timed('idKomprese', async () => { for (let j = 0; j < L.rows; j++) for (let i = 0; i < L.cols; i++) if (L.present[j][i] === '1') { const body = packIds(level.tile(i, j, true)); if (!body) continue; n = Math.max(n, body[0]); rows[j][i] = '1'; files.push([`${i}_${j}`, deflateRawSync(body, { level: 9 })]); } });
+      await timed('idZapis', () => pool(files, 8, ([n, b]) => writeFile(join(dir, `${n}.bin`), b)));
+      byLevel.push(files.reduce((s, [, b]) => s + b.length, 0)); present.push(rows.map((r) => r.join(''))); most.push(n);
+    }
+    const objects = (await page.evaluate('baker.buildings()')).map((o) => ({ ...o, pixels: pixels.get(o.id) ?? 0 }));
+    identity = { ids: { path: 'id/{px}/{i}_{j}.bin', bytes: byLevel, present, most }, objects };
+    console.log(`Identifikační mapa: ${objects.length} objektů, ${byLevel.map((b) => (b / 1024).toFixed(0)).join(' + ')} kB, nejvíc ${Math.max(...most)} v jedné dlaždici`);
+  }
+
   let comparison;
   if (process.argv.includes('--porovnat')) {
     const list = [];
@@ -216,12 +240,12 @@ try {
   }
   ms.celkem = performance.now() - began;
   const round = (o) => Object.fromEntries(Object.entries(o).map(([k, v]) => [k, Math.round(v)]));
-  const build = createHash('sha1').update(JSON.stringify([info.fingerprint, stone, joint, info.environment.gpu, levels.map((l) => l.bytes), hiding?.depth.bytes, hiding?.geometry.bytes])).digest('hex').slice(0, 10);
+  const build = createHash('sha1').update(JSON.stringify([info.fingerprint, stone, joint, info.environment.gpu, levels.map((l) => l.bytes), hiding?.depth.bytes, hiding?.geometry.bytes, identity?.ids.bytes])).digest('hex').slice(0, 10);
   const manifest = {
     version: 1, id, build, scene: 'nepravidelna', seed, fingerprint: info.fingerprint,
     material: { mode: 'D', stone, joint }, light: 'den',
     projection: { kind: 'isometric', pxPerMetre: PX_PER_M, u: '(x - z) * 36 * cos(30°)', v: '(x + z) * 18 - y * 36' },
-    origin: info.origin, size: info.size, tile: TILE, gutter: GUTTER, format, path: `{px}/{i}_{j}.${format}`, levels, ...hiding,
+    origin: info.origin, size: info.size, tile: TILE, gutter: GUTTER, format, path: `{px}/{i}_{j}.${format}`, levels, ...hiding, ...identity,
     environment: info.environment, timing: { ...round(ms), ...Object.fromEntries(Object.entries(info.timing).map(([k, v]) => [`priprava.${k}`, Math.round(v)])) },
     raw: { trojuhelniku: info.triangles, mapaStinu: info.shadowMap, surovychBajtu: levels.reduce((s, l) => s + l.w * l.h * 4, 0), navaznostNejvetsiRozdil: check.nejvic, navaznostOdlisnychPixelu: Math.round(check.podil * step * step), vyrez: step },
   };

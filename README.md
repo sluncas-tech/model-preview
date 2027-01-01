@@ -67,6 +67,8 @@ Scéna, seed, materiály i noční režim jsou v adrese, například `?scena=ctv
 | `tests/` | technické testy (`npm test`) |
 | `src/mapa/models.ts`, `traffic.ts`, `actorShader.ts` | iterace 05B: modely, pohyb a shader objektů, společné pro 2D i 3D |
 | `src/mapa/objects.ts`, `occluder.ts`, `depth.ts` | iterace 05B: kreslení objektů ve 2D, metoda B a kodek hloubky metody A |
+| `src/mapa/ids.ts`, `marks.ts`, `picker.ts` | iterace 05C: identifikační mapa, barvy označení, výběr podle viditelnosti |
+| `src/mapa/selection.ts`, `tap.ts` | iterace 05C: stav výběru s testovacím panelem, rozlišení klepnutí a posunu |
 | `src/ways.ts`, `src/actors.ts` | iterace 05B: trasy z plánu čtvrti a tytéž objekty ve 3D referenci |
 | `tools/prepare_textures.py` | příprava runtime kopií textur z originálů |
 | `src/facade.ts` | okna, dveře, okenice, balkony, markýzy, štíty |
@@ -170,7 +172,7 @@ npm run mapa                      # server, vypíše adresy pro počítač i tel
 - **Počítač:** `http://localhost:4180/mapa.html`, 3D reference je na `http://localhost:4180/`.
 - **Telefon:** musí být ve stejné síti. Otevřete adresu, kterou `npm run mapa` vypíše u řádku „z telefonu“. Při prvním spuštění Windows nabídne povolení Node.js ve firewallu, stačí soukromá síť.
 - Sady zná i `npm run dev` a `npm run preview`. Server spuštěný před stažením iterace 05A je nutné spustit znovu.
-- **Sady** se ukládají do `../model-preview-podklady/iterace-05b/sady`, mimo repozitář. Jinou složku určí `--sady <cesta>` nebo proměnná `SADY`, u obou příkazů stejně.
+- **Sady** se ukládají do `../model-preview-podklady/iterace-05c/sady`, mimo repozitář. Jinou složku určí `--sady <cesta>` nebo proměnná `SADY`, u obou příkazů stejně.
 - **Prohlížeč pro pečení** je nainstalovaný Chrome nebo Edge. Jiný určí `--prohlizec <cesta>`. Všechny volby vypíše `npm run bake -- --help`.
 
 Adresa 2D prohlížeče bere `sada`, `u`, `v` (střed pohledu), `m` (px/m), `cache` (strop v MB) a `holy=1` (bez ovládání). Parametry `u`, `v`, `m` a `holy` zná i 3D náhled, takže lze otevřít přesně stejný výřez.
@@ -240,6 +242,42 @@ Trasa trvá 28 sekund a je stejná jako v iteraci 05A. Výsledek lze stáhnout j
 
 Na telefonu zapněte 60Hz obnovování, vypněte úsporný režim a nechte stránku na popředí. Cíl je 95. percentil do 20 ms u trasy se zahřátou cache.
 
+## Výběr a zvýraznění objektů (iterace 05C)
+
+![Vybraný dům a testovací rodiny](docs/iterace-05c/01-rodiny-collina-1934.jpg)
+
+Klepnutím nebo kliknutím se vybere viditelný dům, kostel, chodec nebo vozidlo. Klepnutí na pozadí výběr zruší. Posun, přiblížení dvěma prsty, dlouhý stisk ani zastavení doběhu nevybírají. Panel vlevo dole ukazuje druh, ID a umístění objektu, přiřazuje domu testovací rodinu a umí zvýraznění vypnout, aby šlo snímek porovnat s původním. Nic se neukládá na server.
+
+Sady z iterace 05B identifikační mapu nemají. Fungují dál, jen bez výběru; kvůli němu je upečte znovu příkazem `npm run bake`. Barevné dlaždice, hloubka i pomocná geometrie vyjdou stejně.
+
+### Identifikační mapa
+
+- Baker vykreslí scénu ještě jednou stejnou kamerou. Místo barev zapisuje číslo domu, bez vyhlazení a bez barevných převodů. K domu patří i jeho balkony, květináče a vstupní schody. Strom nebo lampa před domem jsou pozadí.
+- ID jsou stálá v rámci sady. `manifest.json` má v poli `objects` ke každému ID druh, název, umístění a viditelnou plochu v pixelech.
+- Soubor `id/{px}/{i}_{j}.bin` odpovídá obrazové dlaždici: počet objektů, jejich ID po 16 bitech a 512 × 512 bajtů s pořadím v tomto seznamu (0 je pozadí), komprese deflate. V jedné dlaždici smí být nejvýš 63 objektů, baker to hlídá. Dlaždice bez domu se neukládá, pole `ids.present` říká, kde soubor je.
+- Nižší úroveň bere ze čtyř pixelů nejčastější ID. Při shodě má dům přednost před pozadím. Nová čísla vzniknout nemohou.
+- Mapa se načítá spolu s obrazem dlaždice a spolu s ním se i uvolní.
+
+### Jak se vybírá
+
+1. Okolí dotyku (poloměr 8 CSS px, u myši 3) se vykreslí mimo obrazovku. Nejdřív se naplní hloubkou města podle zvolené metody A nebo B, pak se nakreslí pořadová čísla chodců a vozidel se stejným hloubkovým testem jako na obrazovce. Vyhraje viditelný objekt nejblíž středu.
+2. Když tam žádný není, přečte se ID domu přesně v pixelu, na který se klepnulo. Použije se úroveň dlaždic, která je právě vidět.
+3. Dokud potřebná data chybí, nevybere se nic a panel hlásí načítání. Čeká se nejvýš 4 sekundy nebo do změny pohledu.
+
+Čtení z grafické karty je odložené, takže výběr nezdrží snímek.
+
+### Zvýraznění
+
+Rodina se do obrazu domu přimíchá režimem Overlay, výběr žlutou `#edc113` režimem Screen. Dělá se to přímo při kreslení dlaždice, objekty se kreslí až potom, proto zůstanou před domem bez zabarvení. Shader se zvýrazněním dostanou jen dlaždice, kterých se označení týká, ostatní se kreslí jako dřív. Na hraně domu se míchají výsledné barvy, nikdy čísla. Vybraný chodec nebo vozidlo má žlutý nádech a kroužek na zemi, obojí za domem zmizí spolu s ním.
+
+Síla a barvy jsou v `src/mapa/marks.ts`.
+
+Parametry adresy: `vyber=dum-3`, `chodec-12` nebo `vuz-4`, `rodiny=3:1,5:2` (ID domu a číslo rodiny 1 až 4), `zvyrazneni=0`.
+
+### Test
+
+Nabídka „Testy“, položka „Výběr a rodiny, A a B“: stejná trasa jako v iteraci 05B se 100 + 30 a 200 + 60 objekty, s vybraným domem a několika označenými. Po trase se změří 48 výběrů za běhu, 5 výběrů na místě bez načtených dat a počet skutečně viditelných objektů. Zpracování a čekání na data jsou ve výsledku zvlášť. Dosavadní srovnání běží bez označení, aby šlo porovnat s iterací 05B.
+
 ## Známá omezení
 
 - Schéma obou čtvrtí je pevné. Seed mění rozměry, tvar os a parcely, ne počet a propojení ulic.
@@ -256,4 +294,6 @@ Na telefonu zapněte 60Hz obnovování, vypněte úsporný režim a nechte strá
 - Zaparkovaná auta jsou součástí statické scény, proto jsou i v předpečeném obraze.
 - Průjezd domem je v modelu zezadu zazděný: otvor se do zkosené zadní zdi nevejde. Chodci v něm proto jen zajdou pod dům a vrátí se.
 - U seedu `roma` stojí kostel přes schodiště Gradonata. Trasa chodců je tam rozdělená na dva úseky.
+- Ze statické scény lze vybrat jen domy a kostel, ne zaparkovaná auta, stánky nebo kašnu.
+- Číslo chodce nebo vozidla platí jen pro jednu zátěž, její změna výběr objektu zruší.
 - Chodci nevnímají vstupní schody a sudy na chodníku, místy jimi projdou nohama.

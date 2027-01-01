@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import { Builder } from './builder';
 import { buildChurch, type ChurchSpec } from './church';
-import type { District, Ways } from './district';
+import type { Building, District, Ways } from './district';
 import { GREENS, foliage, pot } from './facade';
 import type { Rect } from './ground';
 import { WALLS, buildHouse, rollSpec, type Entry, type HouseSpec, type Kind, type Lights, type Placed, type Side, type Site } from './house';
@@ -348,6 +348,7 @@ export function buildQuarter(b: Builder, rng: Rng, lights: Lights): District {
   const tops = [...lots.map((l) => ({ quad: l.quad, eave: l.placed!.eave, ridge: l.placed!.ridge })), { quad: churchQuad, eave: church.eave, ridge: church.ridge }];
   const entries: District['entries'] = [];
   const parked: Ways['parked'] = [];
+  const buildings: Building[] = [];
   let fountainAt: V2 = { x: 0, z: 0 };
   let gateway: Ways['gate'] = null;
   for (const l of lots) {
@@ -364,12 +365,18 @@ export function buildQuarter(b: Builder, rng: Rng, lights: Lights): District {
         open: (side, v, y) => { const p = at(l, sideLocal(l, side, v, 0.45)); return !tops.some((q) => q.quad !== l.quad && inside([q.quad], p.x, p.z) && y < q.ridge + 0.3); },
       },
     };
+    b.tag = buildings.length + 1;
+    buildings.push({ id: b.tag, type: 'dům', name: l.spec.title || (l.spec.kind === 'casa' ? 'Obytný dům' : 'Palazzo'), zone: l.zone });
     buildHouse(b, l.placed!, site, rng, lights);
+    b.tag = 0;
     if (l.passage && local[0]) gateway = { at: (u, v) => at(l, [u, v]), u: local[0].u, out: local[0].out, depth: l.spec.depth, floor: l.placed!.floorY };
     for (const q of local) entries.push({ probes: [-0.5, -0.25, 0, 0.25, 0.5].map((k) => { const p = at(l, [q.u + k * q.width, q.out + 0.2]); return [p.x, p.z] as const; }), y: q.y, floor: l.placed!.floorY, label: `${l.zone} ${l.spec.index}` });
   }
   const ce: Entry[] = [];
+  b.tag = buildings.length + 1;
+  buildings.push({ id: b.tag, type: 'kostel', name: 'Kostel', zone: 'náměstí' });
   b.at(co.x, 0, co.z, Math.atan2(-bis.x, -bis.z), () => buildChurch(b, church, cg, lights, ce, rng.fork('kostel')));
+  b.tag = 0;
   for (const q of ce) { const p = pt(q.u, -(q.out + 0.2)); entries.push({ probes: [[p.x, p.z]], y: q.y, floor: cf, label: 'kostel' }); }
 
   let base = Infinity;
@@ -386,6 +393,7 @@ export function buildQuarter(b: Builder, rng: Rng, lights: Lights): District {
     slopes: { 'Via Curva': slope(via), 'Via Obliqua': slope(obl), 'Via del Clivo': slope(clivo), 'převýšení (m)': top + 1.5 },
     centre: new THREE.Vector3(3, 1.6, -4), shadowRadius: 74,
     ways: { stair, fountain: fountainAt, plaza, loop: { via, obl, clivo, a: cross.a, b: cross.b, t1, t2 }, parked, gate: gateway, church: churchQuad },
+    buildings,
   };
 
   // ── Vybavení ─────────────────────────────────────────────────

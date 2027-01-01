@@ -32,8 +32,10 @@ export class Occluder {
     return q.box[0]! < c.u + hw && q.box[2]! > c.u - hw && q.box[1]! < c.v + hh && q.box[3]! > c.v - hh;
   }
   get complete(): boolean { return this.last.missing === 0; }
-  /** Zapíše hloubku města. Volá se po obrazu; barvu nemění. */
-  draw(c: Camera, cam: readonly [number, number, number, number]): void {
+  /** Je načtené všechno, co může zakrýt daný výřez? */
+  covers(c: Camera): boolean { return this.m.geometry!.cells.every((q) => !this.near(q, c, 0) || this.cells.has(q.id)); }
+  /** Zapíše hloubku města. Volá se po obrazu; barvu nemění. passive: jen kreslí, nic nenačítá ani neuvolňuje. */
+  draw(c: Camera, cam: readonly [number, number, number, number], passive = false): void {
     const gl = this.gl, g = this.m.geometry!, d = this.m.depth!;
     let calls = 0, triangles = 0, missing = 0;
     gl.useProgram(this.p);
@@ -48,11 +50,12 @@ export class Occluder {
         if (!cell) missing++;
         else { gl.bindVertexArray(cell.vao); gl.drawElements(gl.TRIANGLES, cell.count, cell.type, 0); calls++; triangles += cell.count / 3; }
       }
+      if (passive) continue;
       if (!cell && !this.loading.has(q.id) && this.loading.size < 4 && performance.now() > (this.retry.get(q.id) ?? 0) && this.near(q, c, AHEAD)) void this.load(q);
       if (cell && !this.near(q, c, KEEP)) { this.free(cell); this.cells.delete(q.id); }
     }
     gl.colorMask(true, true, true, true);
-    this.last = { calls, triangles, missing };
+    if (!passive) this.last = { calls, triangles, missing };
   }
   private async load(q: Info): Promise<void> {
     const a = new AbortController();

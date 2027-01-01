@@ -16,6 +16,8 @@ const COS30 = Math.sqrt(3) / 2;
 export const project = (x: number, y: number, z: number): [number, number] => [(x - z) * PX_PER_M * COS30, (x + z) * PX_PER_M / 2 - y * PX_PER_M];
 
 export interface Level { px: number; w: number; h: number; cols: number; rows: number; /** Řádky „01“: kde dlaždice existuje; prázdné se neukládají. */ present: string[]; count: number; bytes: number }
+/** Logický objekt, na který ukazuje ID; `pixels` je viditelná plocha při 36 px/m. */
+export interface Logical { id: number; type: string; name: string; zone: string; pixels: number }
 export interface Manifest {
   version: number; id: string; build: string; scene: string; seed: string; fingerprint: string;
   material: { mode: string; stone: number; joint: number }; light: string;
@@ -28,6 +30,9 @@ export interface Manifest {
   /** B: pomocná geometrie po buňkách obrazu; `box` je v pixelech nejvyšší úrovně. */
   geometry?: { path: string; cell: number; step: number; triangles: number; vertices: number; bytes: number; raw: number; cells: { id: string; vertices: number; triangles: number; box: number[]; bytes: number; raw: number }[] };
   traffic?: string;
+  /** Identifikační mapa domů (viz ids.ts): kde soubor není, je v dlaždici jen pozadí. */
+  ids?: { path: string; bytes: number[]; present: string[][]; most: number[] };
+  objects?: Logical[];
   environment: Record<string, string>; timing: Record<string, number>; raw: Record<string, number>;
 }
 

@@ -38,7 +38,10 @@ export interface District {
   crossings: { name: string; heights: number[] }[]; slopes: Record<string, number>; centre: THREE.Vector3; shadowRadius: number;
   /** Podklady pro trasy chodců a vozidel (jen nepravidelná čtvrť). */
   ways?: Ways;
+  /** Domy a kostel; `id` je značka geometrie a zároveň ID v identifikační mapě. */
+  buildings?: Building[];
 }
+export interface Building { id: number; type: 'dům' | 'kostel'; name: string; zone: string }
 export interface Ways {
   stair: Axis; fountain: V2; plaza: Ring; loop: { via: Axis; obl: Axis; clivo: Axis; a: number; b: number; t1: number; t2: number };
   parked: { axis: Axis; s: number; side: number }[];

@@ -67,6 +67,19 @@ const PASS_VS = /* glsl */ `out float vD; flat out int vTri; void main(){ vec4 w
 const pass = (fragment: string, uniforms: Record<string, THREE.IUniform>) => [THREE.FrontSide, THREE.DoubleSide].map((side) => new THREE.ShaderMaterial({ glslVersion: THREE.GLSL3, side, uniforms, vertexShader: PASS_VS, fragmentShader: `precision highp float; precision highp int; in float vD; flat in int vTri; out vec4 o; ${fragment}`, toneMapped: false }));
 const DEPTH_PASS = pass('uniform float lo; uniform float hi; void main(){ int q=1+int(clamp((vD-lo)/(hi-lo),0.,1.)*65534.+.5); o=vec4(float(q>>8),float(q&255),0.,255.)/255.; }', range);
 const ID_PASS = pass('uniform int first; void main(){ int q=first+vTri+1; o=vec4(float(q&255),float((q>>8)&255),float(q>>16),255.)/255.; }', { first: meshId });
+/** Třetí průchod: značka domu, ke kterému patří viditelný povrch. Žádné vyhlazení ani míchání. */
+const TAG_PASS = [THREE.FrontSide, THREE.DoubleSide].map((side) => new THREE.ShaderMaterial({ glslVersion: THREE.GLSL3, side, toneMapped: false,
+  vertexShader: 'in float tag; flat out int vTag; void main(){ vTag=int(tag+.5); gl_Position=projectionMatrix*viewMatrix*modelMatrix*vec4(position,1.); }',
+  fragmentShader: 'precision highp float; precision highp int; flat in int vTag; out vec4 o; void main(){ o=vec4(float(vTag&255),float(vTag>>8),0.,255.)/255.; }' }));
+let tagged = false;
+function tagGeometry(group: THREE.Group): void {
+  group.traverse((o) => {
+    if (!(o instanceof THREE.Mesh)) return;
+    const n = o.geometry.attributes.position!.count, runs = (o.userData.runs ?? [[0, 0]]) as [number, number][], tag = new Float32Array(n);
+    runs.forEach(([from, t], i) => tag.fill(t, from, runs[i + 1]?.[0] ?? n));
+    o.geometry.setAttribute('tag', new THREE.BufferAttribute(tag, 1));
+  });
+}
 // Nerozvinuté objekty (cedule) mají index; číslo trojúhelníku z gl_VertexID platí jen bez něj.
 const plain = (g: THREE.BufferGeometry) => (g.index ? g.toNonIndexed() : g);
 function data(group: THREE.Group, x: number, y: number, size: number, k: number, pick: THREE.Material[], each?: (i: number) => void): Uint8Array {
@@ -154,6 +167,14 @@ const baker = {
     return { cells: out, seen: p.seen.reduce((a, b) => a + b, 0) };
   },
   ways: () => planWays(model!.district!),
+  buildings: () => model!.district!.buildings ?? [],
+  /** Vykreslí značky domů ve výřezu: vzorek ve středu pixelu jako u hloubky. */
+  async tags(x: number, y: number, size: number) {
+    if (!tagged) { tagGeometry(model!.group); tagged = true; }
+    const px = data(model!.group, x, y, size, 1, TAG_PASS), out = new Uint16Array(size * size);
+    for (let r = 0; r < size; r++) for (let c = 0, i = (size - 1 - r) * size * 4, o = r * size; c < size; c++, i += 4, o++) out[o] = px[i]! | (px[i + 1]! << 8);
+    await send(`znacky?x=${x}&y=${y}&w=${size}&h=${size}`, new Uint8Array(out.buffer));
+  },
   async prepare(o: { scene: SceneId; seed: string; stone: number; joint: number }) {
     const t0 = performance.now();
     await Materials.load(Math.min(16, renderer.capabilities.getMaxAnisotropy()));
