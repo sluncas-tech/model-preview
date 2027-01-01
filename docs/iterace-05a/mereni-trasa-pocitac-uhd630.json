@@ -1,0 +1,9 @@
+{
+ "poznamka": "Panel prohlížeče v aplikaci Claude, okno 1024 x 768, DPR 1, vývojový server. Interval snímků byl omezen prohlížečem (ve 3D později 1 snímek/s po skrytí panelu), proto FPS není vypovídající.",
+ "3D_cas_vykresleni_ms_readPixels": {"poloh": 168, "median": 46.2, "p95": 76.9, "nejvic": 112.5},
+ "3D_start_ms": {"sestaveno": 3964, "prvniSnimek": 4637},
+ "2D_start_studeny": {"prvniObraz": 303, "uplny": 803, "pozadavku": 27, "MB": 4.78},
+ "2D_trasa_studena": {"fps": 27.29, "median": 33.3, "p95": 33.5, "max": 467.1, "workMedian": 0.2, "workP95": 1.4, "snimkuBezDat": 3, "snimkuHrubsich": 24, "pozadavku": 97, "MB": 18.92},
+ "2D_trasa_zahrata": {"fps": 24.13, "median": 33.4, "p95": 66.9, "max": 467.1, "workMedian": 0.3, "workP95": 0.5, "snimkuBezDat": 0, "snimkuHrubsich": 0, "pozadavku": 26, "MB": 3.47},
+ "2D_pamet": {"dlazdicNejvic": 78, "strop": 78, "texturyMB": 79, "vyrazeno": 34}
+}

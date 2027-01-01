@@ -194,7 +194,9 @@ $('copy').onclick = async () => {
 
 // ── Start ────────────────────────────────────────────────────
 async function begin(): Promise<void> {
-  const sets = (await (await fetch('sady/index.json', { cache: 'no-cache' })).json()) as { id: string; seed: string }[];
+  const list = await fetch('sady/index.json', { cache: 'no-cache' });
+  if (!list.ok || !list.headers.get('Content-Type')?.includes('json')) throw new Error('Tento server nezná upečené sady. Spusťte npm run mapa, nebo znovu npm run dev.');
+  const sets = (await list.json()) as { id: string; seed: string }[];
   const id = params.get('sada') ?? sets[0]?.id;
   if (!id || !sets.some((s) => s.id === id)) throw new Error(id ? `Sada „${id}“ není upečená.` : 'Žádná sada není upečená. Spusťte npm run bake.');
   const select = $<HTMLSelectElement>('set');

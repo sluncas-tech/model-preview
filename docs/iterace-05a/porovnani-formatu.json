@@ -1,0 +1,22 @@
+{
+ "dlazdic": 42,
+ "surove": 44731008,
+ "png": {
+  "bajtu": 12192377,
+  "kompreseMsNaDlazdici": 130.92235319047626,
+  "dekodovaniMsNaDlazdici": 3.900000000023283,
+  "bezztratove": true
+ },
+ "webp": {
+  "bajtu": 7893544,
+  "kompreseMsNaDlazdici": 163.52051111904768,
+  "dekodovaniMsNaDlazdici": 6.2999999999883585,
+  "bezztratove": true
+ },
+ "webpNejvyssiUsili": {
+  "bajtu": 7808644,
+  "kompreseMsNaDlazdici": 289.7025395238095,
+  "dekodovaniMsNaDlazdici": 6,
+  "bezztratove": true
+ }
+}

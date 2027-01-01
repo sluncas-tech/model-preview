@@ -1,0 +1,224 @@
+{
+ "2D okno 1400x900 DPR 1": {
+  "id": "collina-1934",
+  "prostredi": {
+   "prohlizec": "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) HeadlessChrome/159.0.8154.112 Safari/537.36",
+   "gpu": "ANGLE (Mesa, Vulkan 1.4.354 (llvmpipe (LLVM 20.1.2 256 bits) (0x00000000)), llvmpipe)",
+   "okno": "1400 × 900 CSS px",
+   "dpr": "1",
+   "displej": "1400 × 900 CSS px"
+  },
+  "start": {
+   "studeny": {
+    "prvniObraz": 216,
+    "uplny": 961,
+    "pozadavku": 27,
+    "MB": 4.78
+   },
+   "opakovany": {
+    "prvniObraz": 211,
+    "uplny": 685,
+    "pozadavku": 27,
+    "MB": 4.78
+   }
+  },
+  "trasa": {
+   "studena": {
+    "frames": 1188,
+    "seconds": 28.02,
+    "fps": 42.41,
+    "median": 16.7,
+    "p95": 33.4,
+    "max": 66.8,
+    "over20": 465,
+    "over34": 27,
+    "workMedian": 0.2,
+    "workP95": 0.9,
+    "snimkuBezDat": 6,
+    "snimkuHrubsich": 50,
+    "nejvicNepokryto": 0.77,
+    "pozadavku": 88,
+    "MB": 16.7
+   },
+   "zahrata": {
+    "frames": 1239,
+    "seconds": 28.02,
+    "fps": 44.23,
+    "median": 16.7,
+    "p95": 33.4,
+    "max": 50,
+    "over20": 439,
+    "over34": 3,
+    "workMedian": 0.1,
+    "workP95": 0.3,
+    "snimkuBezDat": 0,
+    "snimkuHrubsich": 0,
+    "nejvicNepokryto": 0,
+    "pozadavku": 3,
+    "MB": 0.04
+   }
+  },
+  "pamet": {
+   "dlazdicNejvic": 88,
+   "strop": 99,
+   "texturyMB": 89,
+   "vyrazeno": 0,
+   "rozbalenychObrazuNejvic": 6
+  }
+ },
+ "3D okno 1400x900 DPR 1": {
+  "rezim": "3D",
+  "scena": "nepravidelna",
+  "seed": "collina-1934",
+  "kamen": 4,
+  "start": {
+   "sestaveno": 2061,
+   "prvniSnimek": 5464
+  },
+  "trasa": {
+   "prvni": {
+    "frames": 13,
+    "seconds": 30.65,
+    "fps": 0.42,
+    "median": 2083.3,
+    "p95": 4266.55,
+    "max": 4266.55,
+    "over20": 13,
+    "over34": 13,
+    "workMedian": 1.7,
+    "workP95": 7.8
+   },
+   "druha": {
+    "frames": 13,
+    "seconds": 28.42,
+    "fps": 0.46,
+    "median": 2099.9,
+    "p95": 2816.6,
+    "max": 2816.6,
+    "over20": 13,
+    "over34": 13,
+    "workMedian": 1,
+    "workP95": 1.4
+   }
+  },
+  "trojuhelniku": 744339,
+  "prostredi": {
+   "prohlizec": "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) HeadlessChrome/159.0.8154.112 Safari/537.36",
+   "gpu": "ANGLE (Mesa, Vulkan 1.4.354 (llvmpipe (LLVM 20.1.2 256 bits) (0x00000000)), llvmpipe)",
+   "okno": "1400 × 900 CSS px",
+   "dpr": "1",
+   "displej": "1400 × 900 CSS px"
+  }
+ },
+ "2D rozliseni telefonu 443x900 DPR 2.75": {
+  "id": "collina-1934",
+  "prostredi": {
+   "prohlizec": "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) HeadlessChrome/159.0.8154.112 Safari/537.36",
+   "gpu": "ANGLE (Mesa, Vulkan 1.4.354 (llvmpipe (LLVM 20.1.2 256 bits) (0x00000000)), llvmpipe)",
+   "okno": "443 × 900 CSS px",
+   "dpr": "2.75",
+   "displej": "443 × 900 CSS px"
+  },
+  "start": {
+   "studeny": {
+    "prvniObraz": 242,
+    "uplny": 2204,
+    "pozadavku": 36,
+    "MB": 7.89
+   },
+   "opakovany": {
+    "prvniObraz": 292,
+    "uplny": 2294,
+    "pozadavku": 36,
+    "MB": 7.89
+   }
+  },
+  "trasa": {
+   "studena": {
+    "frames": 538,
+    "seconds": 28.02,
+    "fps": 19.2,
+    "median": 50,
+    "p95": 83.4,
+    "max": 100,
+    "over20": 532,
+    "over34": 415,
+    "workMedian": 0.2,
+    "workP95": 1.4,
+    "snimkuBezDat": 15,
+    "snimkuHrubsich": 40,
+    "nejvicNepokryto": 1,
+    "pozadavku": 67,
+    "MB": 12.65
+   },
+   "zahrata": {
+    "frames": 519,
+    "seconds": 28.03,
+    "fps": 18.51,
+    "median": 50,
+    "p95": 83.4,
+    "max": 83.5,
+    "over20": 519,
+    "over34": 429,
+    "workMedian": 0.2,
+    "workP95": 0.3,
+    "snimkuBezDat": 0,
+    "snimkuHrubsich": 0,
+    "nejvicNepokryto": 0,
+    "pozadavku": 0,
+    "MB": 0
+   }
+  },
+  "pamet": {
+   "dlazdicNejvic": 65,
+   "strop": 166,
+   "texturyMB": 66,
+   "vyrazeno": 0,
+   "rozbalenychObrazuNejvic": 17
+  }
+ },
+ "3D rozliseni telefonu 443x900 DPR 2.75": {
+  "rezim": "3D",
+  "scena": "nepravidelna",
+  "seed": "collina-1934",
+  "kamen": 4,
+  "start": {
+   "sestaveno": 2845,
+   "prvniSnimek": 6319
+  },
+  "trasa": {
+   "prvni": {
+    "frames": 11,
+    "seconds": 30.47,
+    "fps": 0.36,
+    "median": 2750,
+    "p95": 4599.81,
+    "max": 4599.81,
+    "over20": 11,
+    "over34": 11,
+    "workMedian": 1.8,
+    "workP95": 31.2
+   },
+   "druha": {
+    "frames": 11,
+    "seconds": 30.45,
+    "fps": 0.36,
+    "median": 2833.3,
+    "p95": 3249.8,
+    "max": 3249.8,
+    "over20": 11,
+    "over34": 11,
+    "workMedian": 1,
+    "workP95": 2.1
+   }
+  },
+  "trojuhelniku": 744339,
+  "prostredi": {
+   "prohlizec": "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) HeadlessChrome/159.0.8154.112 Safari/537.36",
+   "gpu": "ANGLE (Mesa, Vulkan 1.4.354 (llvmpipe (LLVM 20.1.2 256 bits) (0x00000000)), llvmpipe)",
+   "okno": "443 × 900 CSS px",
+   "dpr": "2.75",
+   "displej": "443 × 900 CSS px"
+  }
+ }
+}
