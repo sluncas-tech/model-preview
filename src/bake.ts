@@ -2,11 +2,13 @@ import * as THREE from 'three';
 import { Materials } from './materials';
 import { environment } from './mapa/route';
 import { extent, project } from './mapa/grid';
+import { towards } from './mapa/depth';
 import { layPaving } from './paving';
 import { bakePaving } from './pavingBake';
 import { NOMINAL, Rig } from './rig';
-import { buildScene, type SceneId } from './scene';
+import { buildScene, type SceneId, type StreetModel } from './scene';
 import { FIXED_ZOOM } from './view';
+import { planWays } from './ways';
 
 /**
  * Pracovní stránka bakeru. Sestaví scénu stejným kódem jako náhled a vykresluje
@@ -55,12 +57,108 @@ function render(x: number, y: number, w: number, h: number): Uint8Array<ArrayBuf
   return out;
 }
 
+// ── Hloubka a pomocná geometrie (iterace 05B) ───────────────
+const range = { lo: { value: 0 }, hi: { value: 1 } };
+const meshId = { value: 0 };
+let model: StreetModel | null = null, proxy: { group: THREE.Group; meshes: THREE.Mesh[]; first: number[]; count: number; seen: Uint8Array } | null = null;
+let target: THREE.WebGLRenderTarget | null = null;
+const PASS_VS = /* glsl */ `out float vD; flat out int vTri; void main(){ vec4 w=modelMatrix*vec4(position,1.); vD=(w.x+w.y+w.z)/sqrt(3.); vTri=gl_VertexID/3; gl_Position=projectionMatrix*viewMatrix*w; }`;
+/** Dva průchody: hloubka na 16 bitů, nebo pořadové číslo trojúhelníku na 24 bitů. Strany se ořezávají stejně jako v obraze. */
+const pass = (fragment: string, uniforms: Record<string, THREE.IUniform>) => [THREE.FrontSide, THREE.DoubleSide].map((side) => new THREE.ShaderMaterial({ glslVersion: THREE.GLSL3, side, uniforms, vertexShader: PASS_VS, fragmentShader: `precision highp float; precision highp int; in float vD; flat in int vTri; out vec4 o; ${fragment}`, toneMapped: false }));
+const DEPTH_PASS = pass('uniform float lo; uniform float hi; void main(){ int q=1+int(clamp((vD-lo)/(hi-lo),0.,1.)*65534.+.5); o=vec4(float(q>>8),float(q&255),0.,255.)/255.; }', range);
+const ID_PASS = pass('uniform int first; void main(){ int q=first+vTri+1; o=vec4(float(q&255),float((q>>8)&255),float(q>>16),255.)/255.; }', { first: meshId });
+// Nerozvinuté objekty (cedule) mají index; číslo trojúhelníku z gl_VertexID platí jen bez něj.
+const plain = (g: THREE.BufferGeometry) => (g.index ? g.toNonIndexed() : g);
+function data(group: THREE.Group, x: number, y: number, size: number, k: number, pick: THREE.Material[], each?: (i: number) => void): Uint8Array {
+  if (target?.width !== size) { target?.dispose(); target = new THREE.WebGLRenderTarget(size, size, { minFilter: THREE.NearestFilter, magFilter: THREE.NearestFilter, samples: 0, colorSpace: THREE.NoColorSpace }); }
+  const z = FIXED_ZOOM * k, l = (x - origin[0] * k) / z, t = -(y - origin[1] * k) / z;
+  Object.assign(camera, { left: l, right: l + size / z, top: t, bottom: t - size / z });
+  camera.updateProjectionMatrix();
+  const saved: [THREE.Mesh, THREE.Material | THREE.Material[], boolean][] = [];
+  let i = 0;
+  group.traverse((o) => {
+    if (!(o instanceof THREE.Mesh)) return;
+    const m = o.material as THREE.Material;
+    saved.push([o, m, o.visible]);
+    // Poloprůhledné sklo hloubku nezapisuje ani v obraze.
+    o.visible = !m.transparent;
+    o.material = pick[m.side === THREE.DoubleSide ? 1 : 0]!;
+    const n = i++;
+    if (each) o.onBeforeRender = () => { each(n); (o.material as THREE.ShaderMaterial).uniformsNeedUpdate = true; };
+  });
+  const auto = renderer.shadowMap.enabled;
+  renderer.shadowMap.enabled = false;
+  renderer.setRenderTarget(target);
+  renderer.setClearColor(0, 0);
+  renderer.clear();
+  renderer.render(group, camera);
+  const px = new Uint8Array(size * size * 4);
+  renderer.readRenderTargetPixels(target, 0, 0, size, size, px);
+  renderer.setRenderTarget(null);
+  renderer.shadowMap.enabled = auto;
+  for (const [o, m, v] of saved) { o.material = m; o.visible = v; o.onBeforeRender = () => {}; }
+  return px;
+}
+const send = async (path: string, body: Uint8Array<ArrayBuffer>) => { const r = await fetch(`/peceni/${path}`, { method: 'POST', body }); if (!r.ok) throw new Error(`${path}: ${r.status}`); };
+
 const baker = {
+  /** Vykreslí hloubku výřezu: jeden vzorek ve středu pixelu, 16 bitů, řádky shora. `group` volí skutečnou nebo pomocnou geometrii. */
+  async depth(x: number, y: number, size: number, which: 'skutecna' | 'pomocna' = 'skutecna') {
+    const px = data(which === 'pomocna' ? proxy!.group : model!.group, x, y, size, 1, DEPTH_PASS), out = new Uint16Array(size * size);
+    for (let r = 0; r < size; r++) for (let c = 0, i = (size - 1 - r) * size * 4, o = r * size; c < size; c++, i += 4, o++) out[o] = (px[i]! << 8) | px[i + 1]!;
+    await send(`hloubka?x=${x}&y=${y}&w=${size}&h=${size}`, new Uint8Array(out.buffer));
+  },
+  /** Sestaví scénu znovu se zjednodušenými střechami, korunami a tyčemi. */
+  prepareProxy(o: { scene: SceneId; seed: string }) {
+    const g = buildScene(o.scene, o.seed, true).group, meshes: THREE.Mesh[] = [], first: number[] = [];
+    let count = 0;
+    g.traverse((q) => { if (q instanceof THREE.Mesh) { q.geometry = plain(q.geometry); meshes.push(q); first.push(count); count += q.geometry.attributes.position!.count / 3; } });
+    g.updateMatrixWorld(true);
+    proxy = { group: g, meshes, first, count, seen: new Uint8Array(count) };
+    return { triangles: count };
+  },
+  /** Označí trojúhelníky, které jsou z pevné kamery vidět aspoň v jednom vzorku; k = násobek 36 px/m. */
+  mark(x: number, y: number, size: number, k: number) {
+    const p = proxy!, px = data(p.group, x, y, size, k, ID_PASS, (i) => { meshId.value = p.first[i]!; });
+    for (let i = 0; i < px.length; i += 4) { const q = px[i]! | (px[i + 1]! << 8) | (px[i + 2]! << 16); if (q) p.seen[q - 1] = 1; }
+  },
+  /** Odešle viditelnou pomocnou geometrii po buňkách obrazu: svařené vrcholy na 2 mm a indexy. */
+  async cells(size: number, step: number) {
+    const p = proxy!, cells = new Map<string, { key: Map<string, number>; pos: number[]; idx: number[]; box: number[] }>();
+    const v = new THREE.Vector3();
+    p.meshes.forEach((m, k) => {
+      const a = m.geometry.attributes.position as THREE.BufferAttribute;
+      for (let t = 0; t < a.count / 3; t++) {
+        if (!p.seen[p.first[k]! + t]) continue;
+        const q = [0, 1, 2].map((i) => { v.fromBufferAttribute(a, t * 3 + i).applyMatrix4(m.matrixWorld); return [Math.round(v.x / step), Math.round(v.y / step), Math.round(v.z / step)] as const; });
+        const uv = q.map((w) => project(w[0] * step, w[1] * step, w[2] * step)).map(([u, w]) => [u + origin[0], w + origin[1]] as const);
+        const id = `${Math.max(0, Math.floor((uv[0]![0] + uv[1]![0] + uv[2]![0]) / 3 / size))}_${Math.max(0, Math.floor((uv[0]![1] + uv[1]![1] + uv[2]![1]) / 3 / size))}`;
+        let c = cells.get(id);
+        if (!c) cells.set(id, (c = { key: new Map(), pos: [], idx: [], box: [Infinity, Infinity, -Infinity, -Infinity] }));
+        const ix = q.map((w) => { const s = w.join(); let n = c!.key.get(s); if (n === undefined) { n = c!.pos.length / 4; c!.key.set(s, n); c!.pos.push(...w, 0); } return n; });
+        if (ix[0] === ix[1] || ix[1] === ix[2] || ix[0] === ix[2]) continue;
+        c.idx.push(...ix);
+        for (const [u, w] of uv) { c.box[0] = Math.min(c.box[0]!, u); c.box[1] = Math.min(c.box[1]!, w); c.box[2] = Math.max(c.box[2]!, u); c.box[3] = Math.max(c.box[3]!, w); }
+      }
+    });
+    const out: { id: string; vertices: number; triangles: number; box: number[] }[] = [];
+    for (const [id, c] of cells) {
+      const vertices = c.pos.length / 4, wide = vertices > 65535;
+      if (c.pos.some((q) => Math.abs(q) > 32767)) throw new Error('Pomocná geometrie přesahuje rozsah 16 bitů.');
+      const head = new Uint32Array([vertices, c.idx.length]), pos = Int16Array.from(c.pos), idx = wide ? Uint32Array.from(c.idx) : Uint16Array.from(c.idx);
+      const body = new Uint8Array(8 + pos.byteLength + idx.byteLength);
+      body.set(new Uint8Array(head.buffer), 0); body.set(new Uint8Array(pos.buffer), 8); body.set(new Uint8Array(idx.buffer), 8 + pos.byteLength);
+      await send(`bunka?id=${id}`, body);
+      out.push({ id, vertices, triangles: c.idx.length / 3, box: [Math.floor(c.box[0]!), Math.floor(c.box[1]!), Math.ceil(c.box[2]!), Math.ceil(c.box[3]!)] });
+    }
+    return { cells: out, seen: p.seen.reduce((a, b) => a + b, 0) };
+  },
+  ways: () => planWays(model!.district!),
   async prepare(o: { scene: SceneId; seed: string; stone: number; joint: number }) {
     const t0 = performance.now();
     await Materials.load(Math.min(16, renderer.capabilities.getMaxAnisotropy()));
     const t1 = performance.now();
-    const model = buildScene(o.scene, o.seed);
+    model = buildScene(o.scene, o.seed);
     scene.add(model.group);
     anchorNoise(model.group);
     const t2 = performance.now();
@@ -75,23 +173,27 @@ const baker = {
     const b = { u0: Infinity, v0: Infinity, u1: -Infinity, v1: -Infinity };
     model.group.updateMatrixWorld(true);
     const p = new THREE.Vector3();
+    let near = Infinity, far = -Infinity;
     model.group.traverse((q) => {
       if (!(q instanceof THREE.Mesh)) return;
       const a = q.geometry.attributes.position as THREE.BufferAttribute;
       for (let i = 0; i < a.count; i++) {
         p.fromBufferAttribute(a, i).applyMatrix4(q.matrixWorld);
-        const [u, v] = project(p.x, p.y, p.z);
+        const [u, v] = project(p.x, p.y, p.z), d = towards(p.x, p.y, p.z);
+        near = Math.min(near, d); far = Math.max(far, d);
         b.u0 = Math.min(b.u0, u); b.v0 = Math.min(b.v0, v); b.u1 = Math.max(b.u1, u); b.v1 = Math.max(b.v1, v);
       }
     });
     const e = extent(b);
     origin = e.origin;
+    // Rezerva pro pohyblivé objekty, které mohou být blíž než nejbližší kus města.
+    range.lo.value = Math.floor(near) - 1; range.hi.value = Math.ceil(far) + 4;
     const t4 = performance.now();
     // První snímek přeloží shadery a vykreslí stíny celé scény; dál se stíny nemění.
     render(0, 0, 64, 64);
     renderer.shadowMap.autoUpdate = false;
     const t5 = performance.now();
-    return { ...e, bounds: b, fingerprint: model.fingerprint, triangles: model.triangles, shadowMap: rig.sun.shadow.mapSize.x,
+    return { ...e, bounds: b, depth: { lo: range.lo.value, hi: range.hi.value }, fingerprint: model.fingerprint, triangles: model.triangles, shadowMap: rig.sun.shadow.mapSize.x,
       environment: environment(renderer.getContext()),
       timing: { textury: t1 - t0, generovani: t2 - t1, dlazba: t3 - t2, obalka: t4 - t3, prvniSnimek: t5 - t4 } };
   },

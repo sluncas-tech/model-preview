@@ -11,12 +11,19 @@
     <header id="bar">
       <select id="set" aria-label="Sada"></select>
       <div role="group" aria-label="Měřítko"><button data-zoom="9">9</button><button data-zoom="10.3">10,3</button><button data-zoom="18">18</button><button data-zoom="36">36 px/m</button></div>
-      <button id="test">Test trasy</button>
+      <select id="method" aria-label="Zakrývání"><option value="A">A: hloubka dlaždic</option><option value="B">B: pomocná geometrie</option><option value="0">bez zakrývání</option></select>
+      <select id="load" aria-label="Zátěž: chodci a vozidla"><option value="0-0">bez objektů</option><option value="25-10">25 + 10</option><option value="100-30">100 + 30</option><option value="200-60">200 + 60</option></select>
+      <details id="tests">
+        <summary>Testy</summary>
+        <button id="test">Toto nastavení (1 min)</button>
+        <button id="compare">Srovnání A a B (3 min)</button>
+        <button id="compareAll">Všechny zátěže (9 min)</button>
+      </details>
     </header>
     <p id="status" role="status"></p>
     <section id="result" hidden>
       <pre id="report"></pre>
-      <div><button id="copy">Kopírovat</button><button id="close">Zavřít</button></div>
+      <div><button id="save">Stáhnout JSON</button><button id="copy">Kopírovat</button><button id="close">Zavřít</button><span id="copied" role="status"></span></div>
     </section>
     <script type="module" src="/src/mapa/main.ts"></script>
   </body>

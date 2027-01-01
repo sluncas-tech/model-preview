@@ -93,3 +93,36 @@ export function tileImage(level, i, j) {
   }
   return { px, side: s };
 }
+
+/** Hloubka jedné úrovně po dlaždicích bez přesahu: čte se přesně po pixelech, nefiltruje se. */
+export class DepthLevel {
+  tiles = new Map();
+  constructor(w, h) { this.w = w; this.h = h; this.cols = Math.ceil(w / TILE); this.rows = Math.ceil(h / TILE); }
+  tile(i, j, create = false) {
+    const k = j * this.cols + i;
+    let t = this.tiles.get(k);
+    if (!t && create) this.tiles.set(k, (t = new Uint16Array(TILE * TILE)));
+    return t;
+  }
+  /** Výřez musí začínat na hranici dlaždice. */
+  write(x, y, w, h, v) {
+    for (let j = y / TILE; j * TILE < Math.min(y + h, this.h); j++) for (let i = x / TILE; i * TILE < Math.min(x + w, this.w); i++) {
+      const t = this.tile(i, j, true);
+      for (let r = 0; r < TILE; r++) { const o = ((j * TILE - y + r) * w) + i * TILE - x; t.set(v.subarray(o, o + TILE), r * TILE); }
+    }
+  }
+}
+/** Poloviční úroveň: ze čtyř pixelů druhý nejbližší. Hrany se tím nenafukují a prvek přes polovinu pixelu nezmizí. */
+export function reduceDepth(level) {
+  const out = new DepthLevel(level.w >> 1, level.h >> 1), H = TILE / 2;
+  for (const [k, t] of level.tiles) {
+    const i = k % level.cols, j = Math.floor(k / level.cols), oi = i >> 1, oj = j >> 1;
+    if (oi >= out.cols || oj >= out.rows) continue;
+    const o = out.tile(oi, oj, true), ox = (i & 1) * H, oy = (j & 1) * H;
+    for (let y = 0; y < H; y++) for (let x = 0; x < H; x++) {
+      const q = 2 * y * TILE + 2 * x, a = t[q], b = t[q + 1], c = t[q + TILE], d = t[q + TILE + 1];
+      o[(oy + y) * TILE + ox + x] = Math.max(Math.min(Math.max(a, b), Math.max(c, d)), Math.min(a, b), Math.min(c, d));
+    }
+  }
+  return out;
+}

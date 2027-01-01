@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import { Builder, type P2 } from './builder';
 import { GREENS, flowerBox, foliage, pot, sign } from './facade';
-import { Axis, Network } from './network';
+import { Axis, Network, type Ring, type V2 } from './network';
 import { Ground, Profile, type Rect, type Region } from './ground';
 import { WALLS, buildHouse, rollSpec, type Entry, type HouseSpec, type Kind, type Lights, type Placed, type Side, type Site } from './house';
 import { buildChurch, type ChurchSpec } from './church';
@@ -36,6 +36,15 @@ export interface District {
   net: Network;
   row: Placed[]; lots: Lot[]; ground: Ground; entries: { probes: (readonly [number, number])[]; y: number; floor: number; label: string }[];
   crossings: { name: string; heights: number[] }[]; slopes: Record<string, number>; centre: THREE.Vector3; shadowRadius: number;
+  /** Podklady pro trasy chodců a vozidel (jen nepravidelná čtvrť). */
+  ways?: Ways;
+}
+export interface Ways {
+  stair: Axis; fountain: V2; plaza: Ring; loop: { via: Axis; obl: Axis; clivo: Axis; a: number; b: number; t1: number; t2: number };
+  parked: { axis: Axis; s: number; side: number }[];
+  /** Dům s průjezdem: bod v jeho soustavě, střed průjezdu, konec schodů, hloubka domu a výška podlahy. */
+  gate: { at: (u: number, w: number) => V2; u: number; out: number; depth: number; floor: number } | null;
+  church: Ring;
 }
 
 const SIDEWALK = 0.14;

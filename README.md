@@ -65,6 +65,9 @@ Scéna, seed, materiály i noční režim jsou v adrese, například `?scena=ctv
 | `tools/bake.mjs`, `tools/pyramid.mjs` | iterace 05A: pečení, zmenšování, komprese |
 | `tools/serve.mjs`, `tools/server.mjs` | iterace 05A: server pro počítač a telefon |
 | `tests/` | technické testy (`npm test`) |
+| `src/mapa/models.ts`, `traffic.ts`, `actorShader.ts` | iterace 05B: modely, pohyb a shader objektů, společné pro 2D i 3D |
+| `src/mapa/objects.ts`, `occluder.ts`, `depth.ts` | iterace 05B: kreslení objektů ve 2D, metoda B a kodek hloubky metody A |
+| `src/ways.ts`, `src/actors.ts` | iterace 05B: trasy z plánu čtvrti a tytéž objekty ve 3D referenci |
 | `tools/prepare_textures.py` | příprava runtime kopií textur z originálů |
 | `src/facade.ts` | okna, dveře, okenice, balkony, markýzy, štíty |
 | `src/roof.ts` | sedlová střecha z jednotlivých tašek, pobytová terasa |
@@ -167,7 +170,7 @@ npm run mapa                      # server, vypíše adresy pro počítač i tel
 - **Počítač:** `http://localhost:4180/mapa.html`, 3D reference je na `http://localhost:4180/`.
 - **Telefon:** musí být ve stejné síti. Otevřete adresu, kterou `npm run mapa` vypíše u řádku „z telefonu“. Při prvním spuštění Windows nabídne povolení Node.js ve firewallu, stačí soukromá síť.
 - Sady zná i `npm run dev` a `npm run preview`. Server spuštěný před stažením iterace 05A je nutné spustit znovu.
-- **Sady** se ukládají do `../model-preview-podklady/iterace-05a/sady`, mimo repozitář. Jinou složku určí `--sady <cesta>` nebo proměnná `SADY`, u obou příkazů stejně.
+- **Sady** se ukládají do `../model-preview-podklady/iterace-05b/sady`, mimo repozitář. Jinou složku určí `--sady <cesta>` nebo proměnná `SADY`, u obou příkazů stejně.
 - **Prohlížeč pro pečení** je nainstalovaný Chrome nebo Edge. Jiný určí `--prohlizec <cesta>`. Všechny volby vypíše `npm run bake -- --help`.
 
 Adresa 2D prohlížeče bere `sada`, `u`, `v` (střed pohledu), `m` (px/m), `cache` (strop v MB) a `holy=1` (bez ovládání). Parametry `u`, `v`, `m` a `holy` zná i 3D náhled, takže lze otevřít přesně stejný výřez.
@@ -197,17 +200,45 @@ Surový obraz drží Node v operační paměti: 4 B na pixel, u této čtvrti as
 - Pořadí načítání: hrubý podklad, viditelný detail, sousední dlaždice. Běží nejvýš 6 požadavků, nepotřebné se ruší, neúspěšné se opakují s prodlevou.
 - Cache má strop podle plochy displeje, ne podle velikosti města. Jedna dlaždice zabírá v grafické paměti 1,02 MB.
 
-### Test trasy
+## Pohyblivé 3D objekty v upečeném městě (iterace 05B)
 
-Tlačítko „Test trasy“ je ve 2D i ve 3D. Obě stránky projedou 28 sekund stejnou trasu, dvakrát po sobě, a vypíšou medián, 95. percentil a FPS. 2D měří i studený a opakovaný start, přenos, výpadky pokrytí a paměť.
+![Srovnání 3D, A a B](docs/iterace-05b/01-krizovatka-collina-1934.jpg)
 
-Na telefonu:
+Město je obraz, chodci a vozidla jsou skutečné 3D modely. Aby je domy správně zakrývaly, naplní se nejdřív hloubkový buffer hloubkou města a objekty se pak kreslí běžným hloubkovým testem. Ten zároveň řeší zakrývání mezi objekty navzájem. Hloubku města umí dodat dvě metody, přepínají se v liště:
 
-1. Zapněte 60Hz obnovování displeje, vypněte úsporný režim a nechte obrazovku rozsvícenou.
-2. Otevřete `mapa.html`, klepněte na „Test trasy“ a počkejte asi minutu, než se objeví výsledek.
-3. Výsledek zkopírujte nebo vyfoťte. Totéž zopakujte ve 3D na adrese bez `mapa.html` (v panelu „Test trasy“, „Projet trasu“).
+- **A, hloubka dlaždic:** ke každé obrazové dlaždici patří dlaždice s hloubkou. Shader obrazu ji zapíše v tomtéž průchodu.
+- **B, pomocná geometrie:** po obrazu se bez barev vykreslí zjednodušené město.
 
-Cíl je 95. percentil do 20 ms na trase se zahřátou cache.
+Sady z iterace 05A hloubku nemají, je nutné je upéct znovu příkazem `npm run bake`.
+
+### Data
+
+Hloubka je `D = (x + y + z) / √3`, vzdálenost v metrech proti směru pohledu. Rozsah scény `lo` až `hi` je v manifestu.
+
+- **A:** `hloubka/{px}/{i}_{j}.bin`, 512 × 512 hodnot po 16 bitech, krok 1,8 mm, 0 znamená prázdno. Hodnota patří středu pixelu, bez vyhlazení. Ukládá se odchylka od předpovědi ze sousedů (MED), zvlášť horní a dolní bajty, komprese deflate. Vše je bezztrátové. Nižší úroveň bere ze čtyř pixelů druhý nejbližší; průměr popředí a pozadí by dal hloubku, která nikde není. Hloubka se nikdy nefiltruje.
+- **B:** `geometrie/{i}_{j}.bin` po buňkách obrazu 1024 px: počet vrcholů a indexů, vrcholy jako celá čísla po 2 mm, indexy. Baker postaví scénu znovu s hladkými střechami, jednoduchými korunami a tenčími tyčemi, a ponechá jen trojúhelníky, které jsou z pevné kamery vidět při 36 nebo 72 px/m. Obraz se nemění.
+- **Trasy:** `provoz.json`, body po zhruba 25 cm v centimetrech.
+- Poloprůhledné sklo (výlohy) hloubku nezapisuje, objekt za ním by byl vidět.
+
+### Modely a provoz
+
+- Chodec a vůz jsou jednoduché testovací modely napsané pro tento projekt v `src/mapa/models.ts`, bez cizích podkladů a licencí. Chůzi i otáčení kol počítá shader z ujeté dráhy.
+- Každý druh má jednu geometrii a kreslí se jedním voláním. Objekt má vlastní polohu, směr, fázi, měřítko a tři barvy. Pod ním je jednoduchý kontaktní stín.
+- Poloha závisí jen na čase, proto lze tentýž okamžik otevřít ve 2D i ve 3D: parametry `zatez=100-30` a `cas=5`. Metodu určuje `zakryti=A`, `B` nebo `0`.
+- Objekty mají stálé denní světlo. Stíny domů na ně nepadají.
+- Trasy vedou po chodnících, schodišti, náměstí a vozovce. Objekty se sobě nevyhýbají, ve velké zátěži se vozidla na křižovatce prolínají.
+
+### Testy výkonu
+
+Nabídka „Testy“ ve 2D prohlížeči:
+
+- **Toto nastavení:** studený start, trasa se studenou a zahřátou cache, opakovaný start.
+- **Srovnání A a B:** bez objektů, pak A a B se 100 chodci a 30 vozidly.
+- **Všechny zátěže:** totéž pro 0, 25 + 10, 100 + 30 a 200 + 60.
+
+Trasa trvá 28 sekund a je stejná jako v iteraci 05A. Výsledek lze stáhnout jako JSON nebo zkopírovat, obojí funguje i na telefonu přes `http` v místní síti. Čas GPU se zobrazí, jen pokud ho prohlížeč zpřístupní. 3D náhled má test stejné trasy v panelu, v sekci „Test trasy“.
+
+Na telefonu zapněte 60Hz obnovování, vypněte úsporný režim a nechte stránku na popředí. Cíl je 95. percentil do 20 ms u trasy se zahřátou cache.
 
 ## Známá omezení
 
@@ -223,3 +254,6 @@ Cíl je 95. percentil do 20 ms na trase se zahřátou cache.
 - Předpečený obraz má nejvýš 36 px/m. Na displeji telefonu (DPR 2,75) je ostrý asi do 13 CSS px/m, blíž se zvětšuje a měkne.
 - Nápisy se při pečení kreslí písmem počítače, který peče. Sady z různých počítačů se v nich mohou lišit.
 - Zaparkovaná auta jsou součástí statické scény, proto jsou i v předpečeném obraze.
+- Průjezd domem je v modelu zezadu zazděný: otvor se do zkosené zadní zdi nevejde. Chodci v něm proto jen zajdou pod dům a vrátí se.
+- U seedu `roma` stojí kostel přes schodiště Gradonata. Trasa chodců je tam rozdělená na dva úseky.
+- Chodci nevnímají vstupní schody a sudy na chodníku, místy jimi projdou nohama.

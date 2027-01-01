@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import { Builder } from './builder';
 import { buildChurch, type ChurchSpec } from './church';
-import type { District } from './district';
+import type { District, Ways } from './district';
 import { GREENS, foliage, pot } from './facade';
 import type { Rect } from './ground';
 import { WALLS, buildHouse, rollSpec, type Entry, type HouseSpec, type Kind, type Lights, type Placed, type Side, type Site } from './house';
@@ -347,6 +347,9 @@ export function buildQuarter(b: Builder, rng: Rng, lights: Lights): District {
 
   const tops = [...lots.map((l) => ({ quad: l.quad, eave: l.placed!.eave, ridge: l.placed!.ridge })), { quad: churchQuad, eave: church.eave, ridge: church.ridge }];
   const entries: District['entries'] = [];
+  const parked: Ways['parked'] = [];
+  let fountainAt: V2 = { x: 0, z: 0 };
+  let gateway: Ways['gate'] = null;
   for (const l of lots) {
     const neighbour = (side: 'west' | 'east') => { const p = at(l, sideLocal(l, side, sideLen(l, side) / 2, 0.3)); return tops.find((q) => q.quad !== l.quad && inside([q.quad], p.x, p.z)); };
     const [w, e] = [neighbour('west'), neighbour('east')];
@@ -362,6 +365,7 @@ export function buildQuarter(b: Builder, rng: Rng, lights: Lights): District {
       },
     };
     buildHouse(b, l.placed!, site, rng, lights);
+    if (l.passage && local[0]) gateway = { at: (u, v) => at(l, [u, v]), u: local[0].u, out: local[0].out, depth: l.spec.depth, floor: l.placed!.floorY };
     for (const q of local) entries.push({ probes: [-0.5, -0.25, 0, 0.25, 0.5].map((k) => { const p = at(l, [q.u + k * q.width, q.out + 0.2]); return [p.x, p.z] as const; }), y: q.y, floor: l.placed!.floorY, label: `${l.zone} ${l.spec.index}` });
   }
   const ce: Entry[] = [];
@@ -381,6 +385,7 @@ export function buildQuarter(b: Builder, rng: Rng, lights: Lights): District {
     crossings: [{ name: 'Via Curva × Via Obliqua', heights: spread({ x: 0, z: 0 }) }, { name: 'Via Obliqua × Via del Clivo', heights: spread(obl.at(t1)) }, { name: 'Via Curva × Via del Clivo', heights: spread(via.at(t2)) }],
     slopes: { 'Via Curva': slope(via), 'Via Obliqua': slope(obl), 'Via del Clivo': slope(clivo), 'převýšení (m)': top + 1.5 },
     centre: new THREE.Vector3(3, 1.6, -4), shadowRadius: 74,
+    ways: { stair, fountain: fountainAt, plaza, loop: { via, obl, clivo, a: cross.a, b: cross.b, t1, t2 }, parked, gate: gateway, church: churchQuad },
   };
 
   // ── Vybavení ─────────────────────────────────────────────────
@@ -405,6 +410,7 @@ export function buildQuarter(b: Builder, rng: Rng, lights: Lights): District {
       const ux = Math.cos(rot), uz = -Math.sin(rot);
       const h1 = Y({ x: p.x + ux * 1.15, z: p.z + uz * 1.15 }), h0 = Y({ x: p.x - ux * 1.15, z: p.z - uz * 1.15 });
       const c = colours.pop()!;
+      parked.push({ axis: a, s, side: sg });
       b.at(p.x, (h0 + h1) / 2, p.z, rot, () => b.at(0, 0, 0, 0, () => carBody(b, c), Math.atan2(h1 - h0, 2.3)));
     };
     car(via, cross.a - f.range(22, 27), -1);
@@ -412,6 +418,7 @@ export function buildQuarter(b: Builder, rng: Rng, lights: Lights): District {
     car(clivo, clivo.length * f.range(0.45, 0.6), 1);
 
     const fc = { x: tip.x + bis.x * plazaD * 0.5, z: tip.z + bis.z * plazaD * 0.5 };
+    fountainAt = fc;
     fountain(b, fc.x, Y(fc), fc.z);
     for (const k of [-1, 1]) {
       const p = { x: cc.x + cu.x * k * 7.4 - bis.x * 3.4, z: cc.z + cu.z * k * 7.4 - bis.z * 3.4 };

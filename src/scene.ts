@@ -33,11 +33,11 @@ export interface StreetModel {
   dispose(): void;
 }
 
-export function buildScene(scene: SceneId, seed: string): StreetModel {
+export function buildScene(scene: SceneId, seed: string, proxy = false): StreetModel {
   const t0 = performance.now();
   const rng = new Rng(seed);
   const materials = new Materials();
-  const b = new Builder(materials);
+  const b = new Builder(materials, proxy);
   const lights: Lights = { warm: [] };
   let part: Pick<StreetModel, 'row' | 'centre' | 'shadowRadius' | 'terrain' | 'district' | 'net' | 'area'>;
 

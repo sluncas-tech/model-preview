@@ -10,6 +10,9 @@ const TILES = [0xa9705a, 0x9c6550, 0xb58168, 0x8f5f4e, 0xad7f69, 0xb99078] as co
 /** Profil jedné tašky (prejz): žlábek a krycí oblouk. */
 const PROFILE: readonly P2[] = [[0, 0], [0.07, 0], [0.1, 0.05], [0.155, 0.075], [0.21, 0.05], [0.24, 0]];
 
+/** Střední výška krytiny nad bedněním; hladká střecha pomocné geometrie. */
+const CREST = 0.075;
+
 /** Sedlová střecha s hřebenem podél ulice. Tašky jsou skutečná geometrie. */
 export function gableRoof(b: Builder, r: RoofSpec, rng: Rng, chimneyCount?: number): void {
   const ov = 0.55;
@@ -46,6 +49,7 @@ export function gableRoof(b: Builder, r: RoofSpec, rng: Rng, chimneyCount?: numb
       for (let i = 0; i < cols; i++) {
         const x0 = x[0] + i * cw;
         const t = shade(rng.pick(TILES), r.tone * rng.range(0.82, 1.12));
+        if (b.proxy) continue;
         for (let k = 0; k + 1 < PROFILE.length; k++) {
           const [u0, h0] = PROFILE[k]!;
           const [u1, h1] = PROFILE[k + 1]!;
@@ -58,6 +62,11 @@ export function gableRoof(b: Builder, r: RoofSpec, rng: Rng, chimneyCount?: numb
         }
       }
     }
+  }
+  if (b.proxy) for (const side of [1, -1] as const) {
+    const zE = side > 0 ? ov + 0.05 : -r.depth - ov - 0.05, p = (u: number, z: number) => new THREE.Vector3(u, yAt(z) + T + CREST, z);
+    if (side > 0) b.quad('tile', p(x[0], zE), p(x[1], zE), p(x[1], -half), p(x[0], -half), 0xffffff);
+    else b.quad('tile', p(x[1], zE), p(x[0], zE), p(x[0], -half), p(x[1], -half), 0xffffff);
   }
   // Hřebenáče
   const rn = Math.round((x[1] - x[0]) / 0.42);
@@ -173,6 +182,7 @@ function tileSlope(b: Builder, a: THREE.Vector3, c: THREE.Vector3, d: THREE.Vect
     for (let i = Math.min(0, Math.floor(Math.min(ul, l1) / cw + 1e-6)); i < Math.max(cols, Math.ceil(Math.max(ur, r1) / cw - 1e-6)); i++) {
       if ((i + 1) * cw <= Math.min(l0, l1) || i * cw >= Math.max(r0, r1)) continue;
       const tint = shade(rng.pick(TILES), tone * rng.range(0.82, 1.12));
+      if (b.proxy) continue;
       for (let k = 0; k + 1 < PROFILE.length; k++) {
         const ua = (i + PROFILE[k]![0] / 0.24) * cw;
         const uc = (i + PROFILE[k + 1]![0] / 0.24) * cw;
@@ -184,6 +194,7 @@ function tileSlope(b: Builder, a: THREE.Vector3, c: THREE.Vector3, d: THREE.Vect
       }
     }
   }
+  if (b.proxy) b.quad('tile', a.clone().setY(a.y + CREST), c.clone().setY(c.y + CREST), d.clone().setY(d.y + CREST), e.clone().setY(e.y + CREST), 0xffffff);
 }
 
 function chimney(b: Builder, x: number, z: number, from: number, to: number): void {

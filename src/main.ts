@@ -6,7 +6,10 @@ import { SCENES, buildScene, describe, type SceneId, type StreetModel } from './
 import { formatReport, measureNight } from './diagnostics';
 import { Materials, type MaterialMode } from './materials';
 import { JOINT_SHARE, NOMINAL, Rig, STONE_SCALE } from './rig';
+import { SceneActors } from './actors';
 import { environment, runRoute } from './mapa/route';
+import { LOADS, populate } from './mapa/traffic';
+import { planWays } from './ways';
 import { FIXED_ZOOM, FORESHORTENING, View } from './view';
 
 const $ = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
@@ -39,11 +42,29 @@ let busy = params.get('mereni') === '1';
 const comparing = params.get('trasa') === '1' || params.get('holy') === '1';
 if (params.get('holy') === '1') $('panel').style.display = 'none';
 
+/** Zkušební provoz (iterace 05B): počty chodců a vozidel, čas v sekundách; `cas` v adrese ho zastaví. */
+let load: readonly [number, number] = parseLoad(params.get('zatez'));
+const frozen = params.has('cas') ? Number(params.get('cas')) || 0 : null;
+let actors: SceneActors | null = null;
+function parseLoad(v: string | null): readonly [number, number] {
+  const q = /^(\d{1,3})-(\d{1,3})$/.exec(v ?? '');
+  return q ? [Number(q[1]), Number(q[2])] : LOADS[0]!;
+}
+function placeActors(): void {
+  if (actors) { scene.remove(actors.group); actors.dispose(); actors = null; }
+  if (model?.district && load[0] + load[1] > 0) {
+    const routes = planWays(model.district);
+    if (routes.length) { actors = new SceneActors(populate(routes, ...load)); actors.update(frozen ?? 0); scene.add(actors.group); }
+  }
+  $<HTMLSelectElement>('load').value = load.join('-');
+}
+
 function draw(): void {
   if (queued || busy) return;
   queued = true;
-  requestAnimationFrame(() => {
+  requestAnimationFrame((now) => {
     queued = false;
+    if (actors && frozen === null) { actors.update(now / 1000); draw(); }
     renderer.render(scene, view.camera);
     const angle = view.isFixedAngle ? 'pevný úhel' : 'volný úhel';
     $('status').textContent = `${angle} · ${view.pxPerMetre.toFixed(1).replace('.', ',')} px/m`;
@@ -65,6 +86,8 @@ function syncUrl(): void {
   const q = new URLSearchParams({ scena: sceneId, seed, material: mode });
   if (mode === 'D') { q.set('kamen', String(stoneScale)); q.set('spara', String(jointShare)); }
   if (night) q.set('noc', '1');
+  if (load[0] + load[1] > 0) q.set('zatez', load.join('-'));
+  if (frozen !== null) q.set('cas', String(frozen));
   history.replaceState(null, '', `?${q}`);
 }
 
@@ -123,6 +146,7 @@ function rebuild(next: string): void {
 
   view.setHome(model.centre);
   rig.place(model);
+  placeActors();
 
   $<HTMLInputElement>('seed').value = seed;
   $('houses').replaceChildren(...describe(model).map(({ name, info }) => {
@@ -164,7 +188,8 @@ $('measure').onclick = () => {
   if ($<HTMLInputElement>('cold').checked) q.set('studene', '1');
   location.search = q.toString();
 };
-$('tour').onclick = () => { location.search = new URLSearchParams({ scena: sceneId, seed, material: mode, kamen: String(stoneScale), spara: String(jointShare), trasa: '1' }).toString(); };
+$('tour').onclick = () => { location.search = new URLSearchParams({ scena: sceneId, seed, material: mode, kamen: String(stoneScale), spara: String(jointShare), zatez: load.join('-'), trasa: '1' }).toString(); };
+$<HTMLSelectElement>('load').onchange = (e) => { load = parseLoad((e.target as HTMLSelectElement).value); placeActors(); syncUrl(); draw(); };
 $<HTMLFormElement>('seedForm').onsubmit = (e) => {
   e.preventDefault();
   rebuild($<HTMLInputElement>('seed').value);
@@ -221,9 +246,9 @@ async function runTour(): Promise<void> {
   const gl = renderer.getContext();
   gl.readPixels(0, 0, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, new Uint8Array(4));
   const first = performance.now();
-  const go = () => runRoute((p) => { lookAt(p.u, p.v, p.pxm); renderer.render(scene, view.camera); });
+  const go = () => runRoute((p, t) => { lookAt(p.u, p.v, p.pxm); actors?.update(t); renderer.render(scene, view.camera); });
   const report = {
-    rezim: '3D', scena: sceneId, seed, kamen: stoneScale, start: { sestaveno: Math.round(ready), prvniSnimek: Math.round(first) },
+    rezim: '3D', scena: sceneId, seed, kamen: stoneScale, chodcu: load[0], vozidel: load[1], start: { sestaveno: Math.round(ready), prvniSnimek: Math.round(first) },
     trasa: { prvni: await go(), druha: await go() }, trojuhelniku: model!.triangles, prostredi: environment(gl),
   };
   busy = false;
@@ -257,6 +282,6 @@ async function runMeasurement(): Promise<void> {
 }
 
 // Přístup z konzole a pro automatické ověření.
-Object.assign(window, { preview: { view, scene, rebuild, fit, fixed, THREE, renderer, setMaterial, setStones, lookAt, layPaving, get paving() { return paving; }, get model() { return model; } } });
+Object.assign(window, { preview: { view, scene, rebuild, fit, fixed, THREE, renderer, setMaterial, setStones, lookAt, layPaving, planWays, get actors() { return actors; }, get paving() { return paving; }, get model() { return model; } } });
 if (measuring) await runMeasurement();
 if (params.get('trasa') === '1') await runTour();

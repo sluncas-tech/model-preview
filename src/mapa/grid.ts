@@ -23,6 +23,11 @@ export interface Manifest {
   /** Poloha světového počátku v obraze. */
   origin: [number, number]; size: [number, number];
   tile: number; gutter: number; format: 'webp' | 'png'; path: string; levels: Level[];
+  /** A: hloubka po dlaždicích, 16 bitů v rozsahu <lo, hi> metrů proti směru pohledu (viz depth.ts). */
+  depth?: { lo: number; hi: number; path: string; bytes: number[] };
+  /** B: pomocná geometrie po buňkách obrazu; `box` je v pixelech nejvyšší úrovně. */
+  geometry?: { path: string; cell: number; step: number; triangles: number; vertices: number; bytes: number; raw: number; cells: { id: string; vertices: number; triangles: number; box: number[]; bytes: number; raw: number }[] };
+  traffic?: string;
   environment: Record<string, string>; timing: Record<string, number>; raw: Record<string, number>;
 }
 

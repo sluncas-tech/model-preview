@@ -153,9 +153,12 @@ export function foliage(b: Builder, c: [number, number, number], r: [number, num
     const u = new THREE.Vector3(rng.range(-1, 1), rng.range(-1, 1), rng.range(-1, 1)).normalize();
     const v = new THREE.Vector3().crossVectors(u, n).normalize().multiplyScalar(leaf * rng.range(0.5, 1));
     u.crossVectors(n, v).normalize().multiplyScalar(leaf * rng.range(0.5, 1)).addScaledVector(n, leaf * rng.range(-0.4, 0.4));
-    b.quad('leaf', p.clone().sub(u).sub(v), p.clone().add(u).sub(v), p.clone().add(u).add(v), p.clone().sub(u).add(v),
-      shade(rng.pick(tints), rng.range(0.7, 1.15)), n);
+    const tint = shade(rng.pick(tints), rng.range(0.7, 1.15));
+    if (!b.proxy) b.quad('leaf', p.clone().sub(u).sub(v), p.clone().add(u).sub(v), p.clone().add(u).add(v), p.clone().sub(u).add(v),
+      tint, n);
   }
+  // Pomocné těleso sahá zhruba tam, kde je listí souvislé.
+  if (b.proxy) b.geo('leaf', new THREE.IcosahedronGeometry(1, 1), 0xffffff, new THREE.Matrix4().compose(new THREE.Vector3(...c), new THREE.Quaternion(), new THREE.Vector3(r[0] * 0.95, r[1] * 0.95, r[2] * 0.95)));
 }
 
 export const GREENS = [0x5c6b36, 0x6b7a3e, 0x4d5e33, 0x788247] as const;

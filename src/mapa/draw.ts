@@ -1,66 +1,111 @@
 import { GUTTER, TILE, type Camera, type Piece } from './grid.ts';
+import { program, uniforms } from './gl.ts';
 
-const VS = `#version 300 es
-uniform vec4 box; uniform vec4 tex; out highp vec2 uv;
+const VS = `uniform vec4 box; uniform vec4 tex; out highp vec2 uv;
 void main(){ vec2 c=vec2(gl_VertexID&1,gl_VertexID>>1);
   gl_Position=vec4(c.x>.5?box.z:box.x,c.y>.5?box.w:box.y,0.,1.); uv=mix(tex.xy,tex.zw,c); }`;
 /** Při zmenšení bere čtyři vzorky, aby mezi úrovněmi nic neblikalo; v měřítku 1 : 1 jediný přesný. */
-const FS = `#version 300 es
-precision highp float; uniform sampler2D map; uniform float spread; in highp vec2 uv; out vec4 o;
-void main(){ if(spread==0.) { o=texture(map,uv); return; }
+const COLOUR = `uniform sampler2D map; uniform float spread; in highp vec2 uv; out vec4 o;
+void colour(){ if(spread==0.) { o=texture(map,uv); return; }
   o=.25*(texture(map,uv+vec2(-spread,-spread))+texture(map,uv+vec2(spread,-spread))+texture(map,uv+vec2(-spread,spread))+texture(map,uv+vec2(spread,spread))); }`;
+const FS = `precision highp float; ${COLOUR} void main(){ colour(); }`;
 const SIDE = TILE + 2 * GUTTER;
+/** Metoda A: tentýž průchod zapíše i hloubku města. Hodnoty se nefiltrují, průměr popředí a pozadí by nic neznamenal. */
+const FS_DEPTH = `precision highp float; precision highp int; uniform highp usampler2D deep; ${COLOUR}
+void main(){ colour(); ivec2 q=clamp(ivec2(floor(uv*${SIDE}.))-${GUTTER},ivec2(0),ivec2(${TILE - 1}));
+  uint v=texelFetch(deep,q,0).r; gl_FragDepth=v==0u?1.:1.-float(v-1u)/65534.; }`;
 export const TEXTURE_BYTES = SIDE * SIDE * 4;
+export const DEPTH_BYTES = TILE * TILE * 2;
+/** Obraz dlaždice a v metodě A i její hloubka; načítají a uvolňují se vždy spolu. */
+export interface Tile { colour: WebGLTexture; depth: WebGLTexture | null }
 
 export class Painter {
   readonly gl: WebGL2RenderingContext;
-  private u!: { box: WebGLUniformLocation; tex: WebGLUniformLocation; spread: WebGLUniformLocation };
+  private plain!: { p: WebGLProgram; u: Record<'box' | 'tex' | 'spread' | 'map', WebGLUniformLocation | null> };
+  private deep!: { p: WebGLProgram; u: Record<'box' | 'tex' | 'spread' | 'map' | 'deep', WebGLUniformLocation | null> };
+  private now!: { u: Record<'box' | 'tex' | 'spread', WebGLUniformLocation | null> };
+  private vao: WebGLVertexArrayObject | null = null;
   /** Uvolněné textury se použijí znovu, aby se za běhu nealokovalo. */
-  private pool: WebGLTexture[] = [];
+  private pool: Tile[] = [];
   private poolMax = 8;
-  constructor(canvas: HTMLCanvasElement) {
-    const gl = canvas.getContext('webgl2', { alpha: true, antialias: false, depth: false, powerPreference: 'high-performance' });
+  calls = 0;
+  constructor(canvas: HTMLCanvasElement, antialias: boolean) {
+    const gl = canvas.getContext('webgl2', { alpha: true, antialias, depth: true, powerPreference: 'high-performance' });
     if (!gl) throw new Error('Prohlížeč neumí WebGL 2.');
     this.gl = gl;
     this.init();
   }
   init(): void {
-    const gl = this.gl, p = gl.createProgram()!;
-    this.pool = [];
-    for (const [t, s] of [[gl.VERTEX_SHADER, VS], [gl.FRAGMENT_SHADER, FS]] as const) { const q = gl.createShader(t)!; gl.shaderSource(q, s); gl.compileShader(q); gl.attachShader(p, q); }
-    gl.linkProgram(p);
-    if (!gl.getProgramParameter(p, gl.LINK_STATUS) && !gl.isContextLost()) throw new Error(gl.getProgramInfoLog(p) ?? 'shader');
-    gl.useProgram(p);
-    gl.bindVertexArray(gl.createVertexArray());
-    const at = (n: string) => gl.getUniformLocation(p, n)!;
-    this.u = { box: at('box'), tex: at('tex'), spread: at('spread') };
-    gl.pixelStorei(gl.UNPACK_ALIGNMENT, 4);
-  }
-  upload(image: ImageBitmap): WebGLTexture {
     const gl = this.gl;
-    let t = this.pool.pop();
-    if (t) gl.bindTexture(gl.TEXTURE_2D, t);
-    else {
-      t = gl.createTexture()!;
-      gl.bindTexture(gl.TEXTURE_2D, t);
-      gl.texStorage2D(gl.TEXTURE_2D, 1, gl.RGBA8, SIDE, SIDE);
-      for (const [k, v] of [[gl.TEXTURE_MIN_FILTER, gl.LINEAR], [gl.TEXTURE_MAG_FILTER, gl.LINEAR], [gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE], [gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE]] as const) gl.texParameteri(gl.TEXTURE_2D, k, v);
-    }
+    this.pool = [];
+    const a = program(gl, VS, FS), b = program(gl, VS, FS_DEPTH);
+    this.plain = { p: a, u: uniforms(gl, a, ['box', 'tex', 'spread', 'map']) };
+    this.deep = { p: b, u: uniforms(gl, b, ['box', 'tex', 'spread', 'map', 'deep']) };
+    gl.useProgram(b);
+    gl.uniform1i(this.deep.u.map, 0); gl.uniform1i(this.deep.u.deep, 1);
+    this.vao = gl.createVertexArray();
+  }
+  upload(image: ImageBitmap, depth: Uint16Array | null): Tile {
+    const gl = this.gl;
+    const k = this.pool.findIndex((t) => !t.depth === !depth);
+    const tile = k >= 0 ? this.pool.splice(k, 1)[0]! : { colour: this.texture(gl.RGBA8, SIDE, gl.LINEAR), depth: depth ? this.texture(gl.R16UI, TILE, gl.NEAREST) : null };
+    gl.activeTexture(gl.TEXTURE0);
+    gl.bindTexture(gl.TEXTURE_2D, tile.colour);
+    gl.pixelStorei(gl.UNPACK_ALIGNMENT, 4);
     gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, gl.RGBA, gl.UNSIGNED_BYTE, image);
+    if (depth) {
+      gl.bindTexture(gl.TEXTURE_2D, tile.depth);
+      gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, TILE, TILE, gl.RED_INTEGER, gl.UNSIGNED_SHORT, depth);
+    }
+    return tile;
+  }
+  private texture(format: number, side: number, filter: number): WebGLTexture {
+    const gl = this.gl, t = gl.createTexture()!;
+    gl.activeTexture(gl.TEXTURE0);
+    gl.bindTexture(gl.TEXTURE_2D, t);
+    gl.texStorage2D(gl.TEXTURE_2D, 1, format, side, side);
+    for (const [k, v] of [[gl.TEXTURE_MIN_FILTER, filter], [gl.TEXTURE_MAG_FILTER, filter], [gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE], [gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE]] as const) gl.texParameteri(gl.TEXTURE_2D, k, v);
     return t;
   }
   /** Po obnově ztraceného kontextu staré textury neplatí a zahodí se. */
-  release(t: WebGLTexture): void { if (!this.gl.isTexture(t)) return; if (this.pool.length < this.poolMax) this.pool.push(t); else this.gl.deleteTexture(t); }
-  begin(c: Camera): void { const gl = this.gl; gl.viewport(0, 0, c.w, c.h); gl.clearColor(0, 0, 0, 0); gl.clear(gl.COLOR_BUFFER_BIT); }
-  /** Sousední kusy počítají společnou hranu stejným výrazem, proto mezi nimi nevznikne spára. */
-  piece(t: WebGLTexture, p: Piece, c: Camera): void {
+  release(t: Tile): void {
+    if (!this.gl.isTexture(t.colour)) return;
+    if (this.pool.length < this.poolMax) this.pool.push(t); else this.drop(t);
+  }
+  private drop(t: Tile): void { this.gl.deleteTexture(t.colour); if (t.depth) this.gl.deleteTexture(t.depth); }
+  /** Při změně metody zahodí zásobu textur, aby se hloubka nedržela zbytečně. */
+  drain(): void { for (const t of this.pool.splice(0)) if (this.gl.isTexture(t.colour)) this.drop(t); }
+  /** depth: dlaždice nesou hloubku a zapíšou ji (metoda A). */
+  begin(c: Camera, depth: boolean): void {
     const gl = this.gl;
-    const X = (u: number) => (((u - c.u) * c.scale) / c.w) * 2, Y = (v: number) => ((-(v - c.v) * c.scale) / c.h) * 2;
+    this.calls = 0;
+    gl.viewport(0, 0, c.w, c.h);
+    gl.depthMask(true);
+    gl.colorMask(true, true, true, true);
+    gl.clearColor(0, 0, 0, 0);
+    gl.clearDepth(1);
+    gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
+    const q = depth ? this.deep : this.plain;
+    gl.useProgram(q.p);
+    this.now = q;
+    gl.bindVertexArray(this.vao);
+    gl.disable(gl.BLEND);
+    gl.disable(gl.CULL_FACE);
+    // Hloubka se zapisuje jen při zapnutém testu; ALWAYS ji prostě nastaví.
+    if (depth) { gl.enable(gl.DEPTH_TEST); gl.depthFunc(gl.ALWAYS); } else gl.disable(gl.DEPTH_TEST);
+  }
+  /** Sousední kusy počítají společnou hranu stejným výrazem, proto mezi nimi nevznikne spára. */
+  piece(t: Tile, p: Piece, c: Camera): void {
+    const gl = this.gl, u = this.now.u;
+    const X = (v: number) => (((v - c.u) * c.scale) / c.w) * 2, Y = (v: number) => ((-(v - c.v) * c.scale) / c.h) * 2;
     const ratio = p.size / ((p.u1 - p.u0) * c.scale); // texelů na pixel
-    gl.uniform4f(this.u.box, X(p.u0), Y(p.v0), X(p.u1), Y(p.v1));
-    gl.uniform4f(this.u.tex, (p.sx + GUTTER) / SIDE, (p.sy + GUTTER) / SIDE, (p.sx + GUTTER + p.size) / SIDE, (p.sy + GUTTER + p.size) / SIDE);
-    gl.uniform1f(this.u.spread, ratio > 1.0001 ? (Math.min(ratio, 2 * (ratio - 1)) * 0.25) / SIDE : 0);
-    gl.bindTexture(gl.TEXTURE_2D, t);
+    gl.uniform4f(u.box, X(p.u0), Y(p.v0), X(p.u1), Y(p.v1));
+    gl.uniform4f(u.tex, (p.sx + GUTTER) / SIDE, (p.sy + GUTTER) / SIDE, (p.sx + GUTTER + p.size) / SIDE, (p.sy + GUTTER + p.size) / SIDE);
+    gl.uniform1f(u.spread, ratio > 1.0001 ? (Math.min(ratio, 2 * (ratio - 1)) * 0.25) / SIDE : 0);
+    if (t.depth && this.now === this.deep) { gl.activeTexture(gl.TEXTURE1); gl.bindTexture(gl.TEXTURE_2D, t.depth); }
+    gl.activeTexture(gl.TEXTURE0);
+    gl.bindTexture(gl.TEXTURE_2D, t.colour);
     gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
+    this.calls++;
   }
 }

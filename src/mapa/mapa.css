@@ -14,9 +14,14 @@ button:hover, button[aria-pressed="true"] { border-color: var(--accent); color: 
 #bar [role="group"] button { border-radius: 0; margin-left: -1px; }
 #bar [role="group"] button:first-child { border-radius: 4px 0 0 4px; margin-left: 0; }
 #bar [role="group"] button:last-child { border-radius: 0 4px 4px 0; }
+#tests { position: relative; }
+#tests summary { list-style: none; min-height: 40px; padding: 8px 11px; border: 1px solid var(--line); border-radius: 4px; background: var(--paper); cursor: pointer; }
+#tests summary::-webkit-details-marker { display: none; }
+#tests[open] { display: grid; gap: 4px; }
+button:disabled, select:disabled { opacity: 0.5; cursor: default; }
 #status { position: fixed; left: 10px; bottom: max(10px, env(safe-area-inset-bottom)); max-width: calc(100vw - 20px); margin: 0; padding: 4px 9px; border-radius: 4px; background: var(--paper); font-variant-numeric: tabular-nums; pointer-events: none; }
 #result { position: fixed; inset: auto 10px max(10px, env(safe-area-inset-bottom)); max-width: 620px; max-height: 75vh; overflow: auto; padding: 12px; border: 1px solid var(--line); border-radius: 6px; background: var(--paper); }
 #result pre { margin: 0 0 10px; white-space: pre-wrap; font: 12px/1.45 ui-monospace, Consolas, monospace; }
-#result div { display: flex; gap: 8px; }
+#result div { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
 body.bare #bar, body.bare #status, body.bare #result { display: none; }
 [hidden] { display: none !important; }

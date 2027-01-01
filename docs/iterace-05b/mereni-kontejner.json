@@ -1,0 +1,745 @@
+{
+ "verze": 2,
+ "id": "collina-1934",
+ "kdy": "2027-01-01T09:29:34.044Z",
+ "vyhlazovani": true,
+ "prostredi": {
+  "prohlizec": "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) HeadlessChrome/159.0.8154.112 Safari/537.36",
+  "gpu": "ANGLE (Mesa, Vulkan 1.4.354 (llvmpipe (LLVM 20.1.2 256 bits) (0x00000000)), llvmpipe)",
+  "okno": "1000 × 700 CSS px",
+  "dpr": "1",
+  "displej": "1000 × 700 CSS px"
+ },
+ "start": {},
+ "behy": [
+  {
+   "metoda": "0",
+   "chodcu": 0,
+   "vozidel": 0,
+   "studena": {
+    "frames": 1379,
+    "seconds": 28.03,
+    "fps": 49.19,
+    "median": 16.7,
+    "p95": 33.4,
+    "max": 33.4,
+    "over20": 303,
+    "over34": 0,
+    "workMedian": 0.2,
+    "workP95": 0.8,
+    "snimkuBezDat": 3,
+    "snimkuHrubsich": 50,
+    "snimkuBezGeometrie": 0,
+    "nejvicNepokryto": 0.81,
+    "pozadavku": 90,
+    "MB": 16.69,
+    "gpu": {
+     "median": 11.95,
+     "p95": 18.79,
+     "vzorku": 1377
+    },
+    "veVyrezu": {
+     "chodcuPrumer": 0,
+     "chodcuNejvic": 0,
+     "vozidelPrumer": 0,
+     "vozidelNejvic": 0,
+     "kresleniPrumer": 8.9,
+     "kresleniNejvic": 20,
+     "trojuhelnikuPrumer": 18,
+     "trojuhelnikuNejvic": 40
+    }
+   },
+   "zahrata": {
+    "frames": 1400,
+    "seconds": 28.02,
+    "fps": 49.97,
+    "median": 16.7,
+    "p95": 33.4,
+    "max": 33.4,
+    "over20": 281,
+    "over34": 0,
+    "workMedian": 0.1,
+    "workP95": 0.3,
+    "snimkuBezDat": 0,
+    "snimkuHrubsich": 13,
+    "snimkuBezGeometrie": 0,
+    "nejvicNepokryto": 0,
+    "pozadavku": 25,
+    "MB": 2.5,
+    "gpu": {
+     "median": 13.43,
+     "p95": 18.32,
+     "vzorku": 1401
+    },
+    "veVyrezu": {
+     "chodcuPrumer": 0,
+     "chodcuNejvic": 0,
+     "vozidelPrumer": 0,
+     "vozidelNejvic": 0,
+     "kresleniPrumer": 9,
+     "kresleniNejvic": 20,
+     "trojuhelnikuPrumer": 18,
+     "trojuhelnikuNejvic": 40
+    }
+   },
+   "pamet": {
+    "dlazdicNejvic": 78,
+    "strop": 78,
+    "vyrazeno": 29,
+    "rozbalenychObrazuNejvic": 5,
+    "texturyMB": 79.2,
+    "pomocnaGeometrieMB": 0,
+    "objektyMB": 0,
+    "celkemMB": 79.2
+   }
+  },
+  {
+   "metoda": "A",
+   "chodcu": 0,
+   "vozidel": 0,
+   "studena": {
+    "frames": 1081,
+    "seconds": 28.03,
+    "fps": 38.56,
+    "median": 33.3,
+    "p95": 33.4,
+    "max": 66.6,
+    "over20": 576,
+    "over34": 23,
+    "workMedian": 0.2,
+    "workP95": 1.2,
+    "snimkuBezDat": 7,
+    "snimkuHrubsich": 48,
+    "snimkuBezGeometrie": 0,
+    "nejvicNepokryto": 0.81,
+    "pozadavku": 172,
+    "MB": 20.08,
+    "gpu": {
+     "median": 19.1,
+     "p95": 25.8,
+     "vzorku": 1081
+    },
+    "veVyrezu": {
+     "chodcuPrumer": 0,
+     "chodcuNejvic": 0,
+     "vozidelPrumer": 0,
+     "vozidelNejvic": 0,
+     "kresleniPrumer": 9,
+     "kresleniNejvic": 20,
+     "trojuhelnikuPrumer": 18,
+     "trojuhelnikuNejvic": 40
+    }
+   },
+   "zahrata": {
+    "frames": 1063,
+    "seconds": 28.02,
+    "fps": 37.94,
+    "median": 33.3,
+    "p95": 33.4,
+    "max": 50.1,
+    "over20": 607,
+    "over34": 11,
+    "workMedian": 0.2,
+    "workP95": 0.4,
+    "snimkuBezDat": 0,
+    "snimkuHrubsich": 13,
+    "snimkuBezGeometrie": 0,
+    "nejvicNepokryto": 0,
+    "pozadavku": 48,
+    "MB": 2.97,
+    "gpu": {
+     "median": 19.69,
+     "p95": 26.61,
+     "vzorku": 1063
+    },
+    "veVyrezu": {
+     "chodcuPrumer": 0,
+     "chodcuNejvic": 0,
+     "vozidelPrumer": 0,
+     "vozidelNejvic": 0,
+     "kresleniPrumer": 9,
+     "kresleniNejvic": 20,
+     "trojuhelnikuPrumer": 18,
+     "trojuhelnikuNejvic": 40
+    }
+   },
+   "pamet": {
+    "dlazdicNejvic": 78,
+    "strop": 78,
+    "vyrazeno": 29,
+    "rozbalenychObrazuNejvic": 5,
+    "texturyMB": 118.2,
+    "pomocnaGeometrieMB": 0,
+    "objektyMB": 0,
+    "celkemMB": 118.2
+   }
+  },
+  {
+   "metoda": "B",
+   "chodcu": 0,
+   "vozidel": 0,
+   "studena": {
+    "frames": 601,
+    "seconds": 28.07,
+    "fps": 21.41,
+    "median": 50,
+    "p95": 66.7,
+    "max": 100,
+    "over20": 582,
+    "over34": 347,
+    "workMedian": 0.3,
+    "workP95": 2.3,
+    "snimkuBezDat": 5,
+    "snimkuHrubsich": 43,
+    "snimkuBezGeometrie": 19,
+    "nejvicNepokryto": 0.81,
+    "pozadavku": 114,
+    "MB": 17.2,
+    "gpu": {
+     "median": 35.18,
+     "p95": 60.27,
+     "vzorku": 601
+    },
+    "veVyrezu": {
+     "chodcuPrumer": 0,
+     "chodcuNejvic": 0,
+     "vozidelPrumer": 0,
+     "vozidelNejvic": 0,
+     "kresleniPrumer": 16.8,
+     "kresleniNejvic": 37,
+     "trojuhelnikuPrumer": 34835,
+     "trojuhelnikuNejvic": 59809
+    }
+   },
+   "zahrata": {
+    "frames": 619,
+    "seconds": 28.07,
+    "fps": 22.06,
+    "median": 49.9,
+    "p95": 66.7,
+    "max": 83.4,
+    "over20": 591,
+    "over34": 326,
+    "workMedian": 0.2,
+    "workP95": 1.7,
+    "snimkuBezDat": 0,
+    "snimkuHrubsich": 3,
+    "snimkuBezGeometrie": 0,
+    "nejvicNepokryto": 0,
+    "pozadavku": 25,
+    "MB": 1.69,
+    "gpu": {
+     "median": 34.14,
+     "p95": 60.59,
+     "vzorku": 619
+    },
+    "veVyrezu": {
+     "chodcuPrumer": 0,
+     "chodcuNejvic": 0,
+     "vozidelPrumer": 0,
+     "vozidelNejvic": 0,
+     "kresleniPrumer": 17,
+     "kresleniNejvic": 37,
+     "trojuhelnikuPrumer": 35357,
+     "trojuhelnikuNejvic": 59809
+    }
+   },
+   "pamet": {
+    "dlazdicNejvic": 78,
+    "strop": 78,
+    "vyrazeno": 22,
+    "rozbalenychObrazuNejvic": 6,
+    "texturyMB": 79.2,
+    "pomocnaGeometrieMB": 0.84,
+    "objektyMB": 0,
+    "celkemMB": 80.1
+   }
+  },
+  {
+   "metoda": "A",
+   "chodcu": 25,
+   "vozidel": 10,
+   "studena": {
+    "frames": 777,
+    "seconds": 28.02,
+    "fps": 27.73,
+    "median": 33.3,
+    "p95": 50,
+    "max": 66.7,
+    "over20": 712,
+    "over34": 188,
+    "workMedian": 0.3,
+    "workP95": 1.9,
+    "snimkuBezDat": 9,
+    "snimkuHrubsich": 46,
+    "snimkuBezGeometrie": 0,
+    "nejvicNepokryto": 0.81,
+    "pozadavku": 178,
+    "MB": 20.79,
+    "gpu": {
+     "median": 27.07,
+     "p95": 35.8,
+     "vzorku": 777
+    },
+    "veVyrezu": {
+     "chodcuPrumer": 9.7,
+     "chodcuNejvic": 24,
+     "vozidelPrumer": 5.2,
+     "vozidelNejvic": 10,
+     "kresleniPrumer": 12.9,
+     "kresleniNejvic": 24,
+     "trojuhelnikuPrumer": 12927,
+     "trojuhelnikuNejvic": 28882
+    }
+   },
+   "zahrata": {
+    "frames": 815,
+    "seconds": 28.02,
+    "fps": 29.09,
+    "median": 33.3,
+    "p95": 50,
+    "max": 50.1,
+    "over20": 709,
+    "over34": 157,
+    "workMedian": 0.3,
+    "workP95": 0.5,
+    "snimkuBezDat": 0,
+    "snimkuHrubsich": 0,
+    "snimkuBezGeometrie": 0,
+    "nejvicNepokryto": 0,
+    "pozadavku": 32,
+    "MB": 1.49,
+    "gpu": {
+     "median": 26.24,
+     "p95": 35.28,
+     "vzorku": 815
+    },
+    "veVyrezu": {
+     "chodcuPrumer": 9.4,
+     "chodcuNejvic": 24,
+     "vozidelPrumer": 5.1,
+     "vozidelNejvic": 10,
+     "kresleniPrumer": 13,
+     "kresleniNejvic": 24,
+     "trojuhelnikuPrumer": 12632,
+     "trojuhelnikuNejvic": 28882
+    }
+   },
+   "pamet": {
+    "dlazdicNejvic": 78,
+    "strop": 78,
+    "vyrazeno": 17,
+    "rozbalenychObrazuNejvic": 5,
+    "texturyMB": 118.2,
+    "pomocnaGeometrieMB": 0,
+    "objektyMB": 0.17,
+    "celkemMB": 118.4
+   }
+  },
+  {
+   "metoda": "B",
+   "chodcu": 25,
+   "vozidel": 10,
+   "studena": {
+    "frames": 555,
+    "seconds": 28.03,
+    "fps": 19.8,
+    "median": 50,
+    "p95": 83.3,
+    "max": 100,
+    "over20": 548,
+    "over34": 372,
+    "workMedian": 0.3,
+    "workP95": 2.3,
+    "snimkuBezDat": 9,
+    "snimkuHrubsich": 45,
+    "snimkuBezGeometrie": 20,
+    "nejvicNepokryto": 0.81,
+    "pozadavku": 114,
+    "MB": 17.34,
+    "gpu": {
+     "median": 38.53,
+     "p95": 66.98,
+     "vzorku": 555
+    },
+    "veVyrezu": {
+     "chodcuPrumer": 8.7,
+     "chodcuNejvic": 24,
+     "vozidelPrumer": 4.8,
+     "vozidelNejvic": 10,
+     "kresleniPrumer": 20.6,
+     "kresleniNejvic": 41,
+     "trojuhelnikuPrumer": 46328,
+     "trojuhelnikuNejvic": 88627
+    }
+   },
+   "zahrata": {
+    "frames": 559,
+    "seconds": 28.02,
+    "fps": 19.95,
+    "median": 50,
+    "p95": 83.3,
+    "max": 83.4,
+    "over20": 549,
+    "over34": 356,
+    "workMedian": 0.3,
+    "workP95": 0.7,
+    "snimkuBezDat": 0,
+    "snimkuHrubsich": 4,
+    "snimkuBezGeometrie": 0,
+    "nejvicNepokryto": 0,
+    "pozadavku": 25,
+    "MB": 1.69,
+    "gpu": {
+     "median": 39.42,
+     "p95": 69.07,
+     "vzorku": 559
+    },
+    "veVyrezu": {
+     "chodcuPrumer": 8.4,
+     "chodcuNejvic": 24,
+     "vozidelPrumer": 4.8,
+     "vozidelNejvic": 10,
+     "kresleniPrumer": 20.9,
+     "kresleniNejvic": 41,
+     "trojuhelnikuPrumer": 46577,
+     "trojuhelnikuNejvic": 88653
+    }
+   },
+   "pamet": {
+    "dlazdicNejvic": 78,
+    "strop": 78,
+    "vyrazeno": 22,
+    "rozbalenychObrazuNejvic": 5,
+    "texturyMB": 79.2,
+    "pomocnaGeometrieMB": 0.84,
+    "objektyMB": 0.17,
+    "celkemMB": 80.2
+   }
+  },
+  {
+   "metoda": "A",
+   "chodcu": 100,
+   "vozidel": 30,
+   "studena": {
+    "frames": 610,
+    "seconds": 28.05,
+    "fps": 21.75,
+    "median": 49.9,
+    "p95": 66.7,
+    "max": 83.4,
+    "over20": 595,
+    "over34": 348,
+    "workMedian": 0.3,
+    "workP95": 2.1,
+    "snimkuBezDat": 8,
+    "snimkuHrubsich": 41,
+    "snimkuBezGeometrie": 0,
+    "nejvicNepokryto": 0.81,
+    "pozadavku": 173,
+    "MB": 20.38,
+    "gpu": {
+     "median": 34.73,
+     "p95": 56.63,
+     "vzorku": 610
+    },
+    "veVyrezu": {
+     "chodcuPrumer": 38.6,
+     "chodcuNejvic": 98,
+     "vozidelPrumer": 14,
+     "vozidelNejvic": 30,
+     "kresleniPrumer": 12.7,
+     "kresleniNejvic": 24,
+     "trojuhelnikuPrumer": 44133,
+     "trojuhelnikuNejvic": 106200
+    }
+   },
+   "zahrata": {
+    "frames": 608,
+    "seconds": 28.02,
+    "fps": 21.7,
+    "median": 49.9,
+    "p95": 66.7,
+    "max": 83.4,
+    "over20": 598,
+    "over34": 347,
+    "workMedian": 0.3,
+    "workP95": 0.9,
+    "snimkuBezDat": 0,
+    "snimkuHrubsich": 0,
+    "snimkuBezGeometrie": 0,
+    "nejvicNepokryto": 0,
+    "pozadavku": 32,
+    "MB": 1.49,
+    "gpu": {
+     "median": 35.34,
+     "p95": 57.91,
+     "vzorku": 608
+    },
+    "veVyrezu": {
+     "chodcuPrumer": 38.6,
+     "chodcuNejvic": 98,
+     "vozidelPrumer": 14,
+     "vozidelNejvic": 30,
+     "kresleniPrumer": 12.9,
+     "kresleniNejvic": 24,
+     "trojuhelnikuPrumer": 44194,
+     "trojuhelnikuNejvic": 106200
+    }
+   },
+   "pamet": {
+    "dlazdicNejvic": 78,
+    "strop": 78,
+    "vyrazeno": 16,
+    "rozbalenychObrazuNejvic": 5,
+    "texturyMB": 118.2,
+    "pomocnaGeometrieMB": 0,
+    "objektyMB": 0.17,
+    "celkemMB": 118.4
+   }
+  },
+  {
+   "metoda": "B",
+   "chodcu": 100,
+   "vozidel": 30,
+   "studena": {
+    "frames": 453,
+    "seconds": 28.07,
+    "fps": 16.14,
+    "median": 50.1,
+    "p95": 100,
+    "max": 116.8,
+    "over20": 453,
+    "over34": 377,
+    "workMedian": 0.3,
+    "workP95": 2.7,
+    "snimkuBezDat": 8,
+    "snimkuHrubsich": 40,
+    "snimkuBezGeometrie": 18,
+    "nejvicNepokryto": 0.81,
+    "pozadavku": 114,
+    "MB": 17.1,
+    "gpu": {
+     "median": 48.68,
+     "p95": 91.07,
+     "vzorku": 453
+    },
+    "veVyrezu": {
+     "chodcuPrumer": 36.9,
+     "chodcuNejvic": 98,
+     "vozidelPrumer": 13.5,
+     "vozidelNejvic": 30,
+     "kresleniPrumer": 20.3,
+     "kresleniNejvic": 41,
+     "trojuhelnikuPrumer": 76412,
+     "trojuhelnikuNejvic": 165971
+    }
+   },
+   "zahrata": {
+    "frames": 454,
+    "seconds": 28.1,
+    "fps": 16.16,
+    "median": 50.1,
+    "p95": 100,
+    "max": 116.7,
+    "over20": 454,
+    "over34": 371,
+    "workMedian": 0.3,
+    "workP95": 0.9,
+    "snimkuBezDat": 0,
+    "snimkuHrubsich": 0,
+    "snimkuBezGeometrie": 0,
+    "nejvicNepokryto": 0,
+    "pozadavku": 22,
+    "MB": 1.32,
+    "gpu": {
+     "median": 47.23,
+     "p95": 92.71,
+     "vzorku": 454
+    },
+    "veVyrezu": {
+     "chodcuPrumer": 36.3,
+     "chodcuNejvic": 98,
+     "vozidelPrumer": 13.3,
+     "vozidelNejvic": 30,
+     "kresleniPrumer": 20.7,
+     "kresleniNejvic": 41,
+     "trojuhelnikuPrumer": 76295,
+     "trojuhelnikuNejvic": 165971
+    }
+   },
+   "pamet": {
+    "dlazdicNejvic": 78,
+    "strop": 78,
+    "vyrazeno": 13,
+    "rozbalenychObrazuNejvic": 5,
+    "texturyMB": 79.2,
+    "pomocnaGeometrieMB": 0.84,
+    "objektyMB": 0.17,
+    "celkemMB": 80.2
+   }
+  },
+  {
+   "metoda": "A",
+   "chodcu": 200,
+   "vozidel": 60,
+   "studena": {
+    "frames": 456,
+    "seconds": 28.07,
+    "fps": 16.25,
+    "median": 50.1,
+    "p95": 100,
+    "max": 116.6,
+    "over20": 456,
+    "over34": 371,
+    "workMedian": 0.3,
+    "workP95": 2.7,
+    "snimkuBezDat": 7,
+    "snimkuHrubsich": 39,
+    "snimkuBezGeometrie": 0,
+    "nejvicNepokryto": 0.81,
+    "pozadavku": 173,
+    "MB": 20.14,
+    "gpu": {
+     "median": 48.27,
+     "p95": 85.64,
+     "vzorku": 455
+    },
+    "veVyrezu": {
+     "chodcuPrumer": 74.2,
+     "chodcuNejvic": 196,
+     "vozidelPrumer": 27,
+     "vozidelNejvic": 60,
+     "kresleniPrumer": 12.5,
+     "kresleniNejvic": 23,
+     "trojuhelnikuPrumer": 84983,
+     "trojuhelnikuNejvic": 212388
+    }
+   },
+   "zahrata": {
+    "frames": 481,
+    "seconds": 28.05,
+    "fps": 17.15,
+    "median": 50,
+    "p95": 100,
+    "max": 100.1,
+    "over20": 479,
+    "over34": 354,
+    "workMedian": 0.3,
+    "workP95": 0.6,
+    "snimkuBezDat": 0,
+    "snimkuHrubsich": 0,
+    "snimkuBezGeometrie": 0,
+    "nejvicNepokryto": 0,
+    "pozadavku": 28,
+    "MB": 1.27,
+    "gpu": {
+     "median": 46.07,
+     "p95": 89.02,
+     "vzorku": 482
+    },
+    "veVyrezu": {
+     "chodcuPrumer": 72.6,
+     "chodcuNejvic": 196,
+     "vozidelPrumer": 26.5,
+     "vozidelNejvic": 60,
+     "kresleniPrumer": 12.7,
+     "kresleniNejvic": 23,
+     "trojuhelnikuPrumer": 83297,
+     "trojuhelnikuNejvic": 212388
+    }
+   },
+   "pamet": {
+    "dlazdicNejvic": 78,
+    "strop": 78,
+    "vyrazeno": 12,
+    "rozbalenychObrazuNejvic": 5,
+    "texturyMB": 118.2,
+    "pomocnaGeometrieMB": 0,
+    "objektyMB": 0.18,
+    "celkemMB": 118.4
+   }
+  },
+  {
+   "metoda": "B",
+   "chodcu": 200,
+   "vozidel": 60,
+   "studena": {
+    "frames": 373,
+    "seconds": 28.03,
+    "fps": 13.31,
+    "median": 66.7,
+    "p95": 133.3,
+    "max": 150,
+    "over20": 373,
+    "over34": 357,
+    "workMedian": 0.4,
+    "workP95": 3,
+    "snimkuBezDat": 8,
+    "snimkuHrubsich": 37,
+    "snimkuBezGeometrie": 18,
+    "nejvicNepokryto": 0.81,
+    "pozadavku": 112,
+    "MB": 17.1,
+    "gpu": {
+     "median": 58.45,
+     "p95": 119.02,
+     "vzorku": 373
+    },
+    "veVyrezu": {
+     "chodcuPrumer": 72.1,
+     "chodcuNejvic": 196,
+     "vozidelPrumer": 26.3,
+     "vozidelNejvic": 60,
+     "kresleniPrumer": 19.9,
+     "kresleniNejvic": 41,
+     "trojuhelnikuPrumer": 115918,
+     "trojuhelnikuNejvic": 272159
+    }
+   },
+   "zahrata": {
+    "frames": 378,
+    "seconds": 28.08,
+    "fps": 13.46,
+    "median": 66.6,
+    "p95": 133.3,
+    "max": 150.1,
+    "over20": 378,
+    "over34": 353,
+    "workMedian": 0.3,
+    "workP95": 0.8,
+    "snimkuBezDat": 0,
+    "snimkuHrubsich": 0,
+    "snimkuBezGeometrie": 2,
+    "nejvicNepokryto": 0,
+    "pozadavku": 21,
+    "MB": 0.71,
+    "gpu": {
+     "median": 55.45,
+     "p95": 123.43,
+     "vzorku": 378
+    },
+    "veVyrezu": {
+     "chodcuPrumer": 70.2,
+     "chodcuNejvic": 196,
+     "vozidelPrumer": 25.8,
+     "vozidelNejvic": 60,
+     "kresleniPrumer": 20.3,
+     "kresleniNejvic": 41,
+     "trojuhelnikuPrumer": 114689,
+     "trojuhelnikuNejvic": 272159
+    }
+   },
+   "pamet": {
+    "dlazdicNejvic": 78,
+    "strop": 78,
+    "vyrazeno": 5,
+    "rozbalenychObrazuNejvic": 5,
+    "texturyMB": 79.2,
+    "pomocnaGeometrieMB": 0.84,
+    "objektyMB": 0.18,
+    "celkemMB": 80.2
+   }
+  }
+ ]
+}

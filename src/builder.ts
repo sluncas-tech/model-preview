@@ -21,7 +21,11 @@ export class Builder {
   private stack: THREE.Matrix4[] = [];
   private plasterRange: [number, number] = [-99, 999];
 
-  constructor(readonly mats: Materials) {}
+  /**
+   * proxy: pomocná geometrie pro zakrývání. Střechy jsou hladké, koruny tvoří jednoduchá
+   * tělesa a tyče mají méně hran. Náhodná čísla se čerpají stejně, scéna je proto táž.
+   */
+  constructor(readonly mats: Materials, readonly proxy = false) {}
 
   /** Provede fn v posunuté a kolem Y (a volitelně Z) natočené soustavě. */
   at(x: number, y: number, z: number, rotY: number, fn: () => void, rotZ = 0): void {
@@ -133,7 +137,7 @@ export class Builder {
     const A = new THREE.Vector3(...a);
     const B = new THREE.Vector3(...b);
     const d = B.clone().sub(A);
-    const g = new THREE.CylinderGeometry(r1, r0, d.length(), seg);
+    const g = new THREE.CylinderGeometry(r1, r0, d.length(), this.proxy ? Math.min(seg, 6) : seg);
     this.geo(kind, g, tint, new THREE.Matrix4().compose(
       A.add(B).multiplyScalar(0.5),
       new THREE.Quaternion().setFromUnitVectors(new THREE.Vector3(0, 1, 0), d.normalize()),

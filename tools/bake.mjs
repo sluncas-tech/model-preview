@@ -4,10 +4,12 @@ import { existsSync } from 'node:fs';
 import { mkdir, rename, rm, writeFile } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
 import { performance } from 'node:perf_hooks';
+import { deflateRawSync } from 'node:zlib';
 import { chromium } from 'playwright-core';
 import sharp from 'sharp';
 import { GUTTER, LEVELS, PX_PER_M, TILE, levelSize } from '../src/mapa/grid.ts';
-import { RawLevel, reduce, tileImage } from './pyramid.mjs';
+import { packDepth } from '../src/mapa/depth.ts';
+import { DepthLevel, RawLevel, reduce, reduceDepth, tileImage } from './pyramid.mjs';
 import { ROOT, SETS, listen, option } from './server.mjs';
 
 if (process.argv.includes('--help')) {
@@ -19,7 +21,8 @@ if (process.argv.includes('--help')) {
   --sady <složka>       kam ukládat, výchozí ${SETS}
   --vyrez 1024          strana vykreslovaného výřezu v px (násobek ${TILE})
   --format webp|png     formát dlaždic
-  --porovnat            změří PNG a WebP na vzorku dlaždic
+  --porovnat            změří formáty obrazu i hloubky a odchylku pomocné geometrie
+  --bez-zakryti         jen obraz, bez hloubky, pomocné geometrie a tras
   --prohlizec <cesta>   spustitelný soubor prohlížeče, jinak Chrome nebo Edge
   --okno                prohlížeč viditelně, ne na pozadí`);
   process.exit(0);
@@ -46,14 +49,22 @@ const target = join(sets, id), temp = join(sets, `.${id}.tmp`);
 await rm(temp, { recursive: true, force: true });
 await mkdir(temp, { recursive: true });
 
-let top, probe = null;
+let top, probe = null, depthTop, depthProbe = null;
+const cellFiles = new Map();
 const { server, port } = await listen({ sets, extra: (req, res, next) => {
   const url = new URL(req.url, 'http://x');
   if (url.pathname.startsWith('/vzorek/')) { const b = samples.get(url.pathname.slice(8)); res.statusCode = b ? 200 : 404; res.end(b); return; }
-  if (req.method !== 'POST' || url.pathname !== '/peceni/vyrez') return next();
+  if (req.method !== 'POST' || !['/peceni/vyrez', '/peceni/hloubka', '/peceni/bunka'].includes(url.pathname)) return next();
   const [x, y, w, h] = ['x', 'y', 'w', 'h'].map((k) => Number(url.searchParams.get(k))), parts = [];
   req.on('data', (d) => parts.push(d)).on('end', () => {
     const px = Buffer.concat(parts);
+    if (url.pathname === '/peceni/bunka') { cellFiles.set(url.searchParams.get('id'), px); res.end(); return; }
+    if (url.pathname === '/peceni/hloubka') {
+      const v = new Uint16Array(px.buffer.slice(px.byteOffset, px.byteOffset + px.length));
+      if (v.length !== w * h) { res.statusCode = 400; res.end(); return; }
+      if (depthProbe) depthProbe = v; else depthTop.write(x, y, w, h, v);
+      res.end(); return;
+    }
     if (px.length !== w * h * 4) { res.statusCode = 400; res.end(); return; }
     if (probe) probe = px; else top.write(x, y, w, h, px);
     res.end();
@@ -124,6 +135,66 @@ try {
     console.log(`${LEVELS[l]} px/m: ${size.w} × ${size.h} px, ${list.length} dlaždic, ${(bytes / 2 ** 20).toFixed(2)} MB`);
   }
 
+  // ── Zakrývání (iterace 05B): A hloubka po dlaždicích, B pomocná geometrie ──
+  let hiding;
+  if (!process.argv.includes('--bez-zakryti')) {
+    depthTop = new DepthLevel(...info.size);
+    await timed('hloubkaVykresleni', async () => { for (const [x, y] of chunks) await page.evaluate(([x, y, s]) => window.baker.depth(x, y, s), [x, y, step]); });
+    const deep = [depthTop];
+    await timed('hloubkaZmenseni', async () => { while (deep.length < LEVELS.length) deep.push(reduceDepth(deep[deep.length - 1])); });
+    const depthBytes = [];
+    for (const [l, level] of deep.entries()) {
+      const L = levels[l], dir = join(temp, 'hloubka', String(L.px)), files = [];
+      await mkdir(dir, { recursive: true });
+      await timed('hloubkaKomprese', async () => { for (let j = 0; j < L.rows; j++) for (let i = 0; i < L.cols; i++) if (L.present[j][i] === '1') files.push([`${i}_${j}`, deflateRawSync(packDepth(level.tile(i, j, true), TILE), { level: 9 })]); });
+      await timed('hloubkaZapis', () => pool(files, 8, ([n, b]) => writeFile(join(dir, `${n}.bin`), b)));
+      depthBytes.push(files.reduce((s, [, b]) => s + b.length, 0));
+    }
+    console.log(`Hloubka: ${depthBytes.map((b) => (b / 2 ** 20).toFixed(2)).join(' + ')} MB, rozsah ${info.depth.lo} až ${info.depth.hi} m`);
+
+    const CELL = 1024, STEP = 0.002, fine = 2;
+    const proxy = await timed('geometrieStavba', () => page.evaluate((o) => window.baker.prepareProxy(o), { scene: 'nepravidelna', seed }));
+    // Viditelnost se zjišťuje při dvojnásobném rozlišení, aby nevypadly úzké plochy.
+    await timed('geometrieViditelnost', async () => { for (const k of [1, fine]) for (let y = 0; y < top.h * k; y += 2048) for (let x = 0; x < top.w * k; x += 2048) await page.evaluate(([x, y, k]) => window.baker.mark(x, y, 2048, k), [x, y, k]); });
+    const made = await timed('geometrieExport', () => page.evaluate(([a, b]) => window.baker.cells(a, b), [CELL, STEP]));
+    const dir = join(temp, 'geometrie');
+    await mkdir(dir);
+    let bytes = 0, raw = 0;
+    for (const c of made.cells) { const body = cellFiles.get(c.id), z = deflateRawSync(body, { level: 9 }); raw += body.length; c.bytes = z.length; c.raw = body.length; bytes += z.length; await writeFile(join(dir, `${c.id}.bin`), z); }
+    const triangles = made.cells.reduce((s, c) => s + c.triangles, 0), vertices = made.cells.reduce((s, c) => s + c.vertices, 0);
+    console.log(`Pomocná geometrie: ${info.triangles} → ${proxy.triangles} zjednodušeno → ${triangles} viditelných trojúhelníků, ${(bytes / 2 ** 20).toFixed(2)} MB (rozbaleno ${(raw / 2 ** 20).toFixed(2)} MB), ${made.cells.length} buněk`);
+
+    const routes = await page.evaluate('baker.ways()');
+    await writeFile(join(temp, 'provoz.json'), JSON.stringify({ routes }));
+    hiding = { depth: { ...info.depth, path: 'hloubka/{px}/{i}_{j}.bin', bytes: depthBytes }, geometry: { path: 'geometrie/{id}.bin', cell: CELL, step: STEP, cells: made.cells, triangles, vertices, bytes, raw, source: info.triangles, simplified: proxy.triangles }, traffic: 'provoz.json' };
+    if (process.argv.includes('--porovnat')) {
+      // Kde se pomocná geometrie liší od skutečné hloubky. Jen vodítko, kam se podívat.
+      const r = { pixelu: 0, dal: 0, bliz: 0 }, map = Buffer.alloc((top.w >> 2) * (top.h >> 2) * 3), scale = (info.depth.hi - info.depth.lo) / 65534;
+      for (const [x, y] of chunks) {
+        depthProbe = true;
+        await page.evaluate(([x, y, s]) => window.baker.depth(x, y, s, 'pomocna'), [x, y, step]);
+        const v = depthProbe;
+        for (let b = 0; b < step; b++) for (let a = 0; a < step; a++) {
+          const X = x + a, Y = y + b;
+          if (X >= top.w || Y >= top.h) continue;
+          const q = depthTop.tile(Math.floor(X / TILE), Math.floor(Y / TILE))[(Y % TILE) * TILE + (X % TILE)];
+          if (!q) continue;
+          r.pixelu++;
+          const d = (v[b * step + a] - q) * scale, o = ((Y >> 2) * (top.w >> 2) + (X >> 2)) * 3;
+          if (d < -0.3) { r.dal++; map[o] = 255; } else if (d > 0.3) { r.bliz++; map[o + 2] = 255; } else if (!map[o] && !map[o + 2]) map[o + 1] = 60;
+        }
+      }
+      depthProbe = null;
+      await sharp(map, { raw: { width: top.w >> 2, height: top.h >> 2, channels: 3 } }).png().toFile(join(temp, 'rozdil-geometrie.png'));
+      hiding.check = r;
+      // Alternativa: tatáž hloubka jako bezztrátový WebP, horní a dolní bajt v barvách.
+      let webpBytes = 0, own = 0, n = 0;
+      for (const [k, t] of [...depthTop.tiles].filter((_, i) => i % 3 === 0)) { void k; const px = Buffer.alloc(TILE * TILE * 3); t.forEach((q, i) => { px[i * 3] = q >> 8; px[i * 3 + 1] = q & 255; }); webpBytes += (await sharp(px, { raw: { width: TILE, height: TILE, channels: 3 } }).webp({ lossless: true, effort: 4 }).toBuffer()).length; own += deflateRawSync(packDepth(t, TILE), { level: 9 }).length; n++; }
+      hiding.formats = { dlazdic: n, vlastniDeflate: own, webpDvaKanaly: webpBytes, surove: n * TILE * TILE * 2 };
+      console.log('Odchylka pomocné geometrie nad 30 cm:', r, hiding.formats);
+    }
+  }
+
   let comparison;
   if (process.argv.includes('--porovnat')) {
     const list = [];
@@ -145,12 +216,12 @@ try {
   }
   ms.celkem = performance.now() - began;
   const round = (o) => Object.fromEntries(Object.entries(o).map(([k, v]) => [k, Math.round(v)]));
-  const build = createHash('sha1').update(JSON.stringify([info.fingerprint, stone, joint, info.environment.gpu, levels.map((l) => l.bytes)])).digest('hex').slice(0, 10);
+  const build = createHash('sha1').update(JSON.stringify([info.fingerprint, stone, joint, info.environment.gpu, levels.map((l) => l.bytes), hiding?.depth.bytes, hiding?.geometry.bytes])).digest('hex').slice(0, 10);
   const manifest = {
     version: 1, id, build, scene: 'nepravidelna', seed, fingerprint: info.fingerprint,
     material: { mode: 'D', stone, joint }, light: 'den',
     projection: { kind: 'isometric', pxPerMetre: PX_PER_M, u: '(x - z) * 36 * cos(30°)', v: '(x + z) * 18 - y * 36' },
-    origin: info.origin, size: info.size, tile: TILE, gutter: GUTTER, format, path: `{px}/{i}_{j}.${format}`, levels,
+    origin: info.origin, size: info.size, tile: TILE, gutter: GUTTER, format, path: `{px}/{i}_{j}.${format}`, levels, ...hiding,
     environment: info.environment, timing: { ...round(ms), ...Object.fromEntries(Object.entries(info.timing).map(([k, v]) => [`priprava.${k}`, Math.round(v)])) },
     raw: { trojuhelniku: info.triangles, mapaStinu: info.shadowMap, surovychBajtu: levels.reduce((s, l) => s + l.w * l.h * 4, 0), navaznostNejvetsiRozdil: check.nejvic, navaznostOdlisnychPixelu: Math.round(check.podil * step * step), vyrez: step },
   };

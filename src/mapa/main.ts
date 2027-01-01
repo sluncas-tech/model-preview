@@ -1,12 +1,19 @@
 import './mapa.css';
-import { Painter, TEXTURE_BYTES } from './draw.ts';
+import { GROUND_STEP } from './depth.ts';
+import { Painter } from './draw.ts';
 import { PX_PER_M, budgetTiles, project, type Camera, type Manifest } from './grid.ts';
-import { environment, runRoute, type FrameReport } from './route.ts';
+import { Objects } from './objects.ts';
+import { Occluder } from './occluder.ts';
+import { environment, quantile, runRoute, type FrameReport } from './route.ts';
 import { TileMap } from './tiles.ts';
+import { GpuTimer } from './timer.ts';
+import { LOADS, populate, type RouteData } from './traffic.ts';
 
 /**
  * 2D prohlížeč předpečené scény. Zná jen manifest a obrázky; z 3D části
  * nedováží nic. Rozsah přístupu hlídá test `tests/dist.test.mjs`.
+ * Pohyblivé objekty jsou skutečné 3D modely; město je zakrývá podle hloubky,
+ * kterou dodá buď předpečená hloubka dlaždic (A), nebo pomocná geometrie (B).
  */
 const $ = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
 const params = new URLSearchParams(location.search);
@@ -16,7 +23,20 @@ const fmt = (v: number, d = 1) => v.toFixed(d).replace('.', ',');
 const mb = (b: number) => b / 2 ** 20;
 if (params.get('holy') === '1') document.body.classList.add('bare');
 
-const painter = new Painter(canvas);
+const painter = new Painter(canvas, params.get('aa') !== '0');
+const objects = new Objects(painter.gl);
+const timer = new GpuTimer(painter.gl);
+type Method = '0' | 'A' | 'B';
+type Load = readonly [number, number];
+const METHOD_NAME: Record<Method, string> = { 0: 'bez zakrývání', A: 'A hloubka dlaždic', B: 'B pomocná geometrie' };
+const parseLoad = (v: string | null): Load => { const q = /^(\d{1,3})-(\d{1,3})$/.exec(v ?? ''); return q ? [Number(q[1]), Number(q[2])] : LOADS[2]!; };
+let method: Method = (['0', 'A', 'B'] as const).find((q) => q === params.get('zakryti')) ?? 'A';
+let load: Load = parseLoad(params.get('zatez'));
+/** `cas` v adrese zastaví provoz v daném okamžiku, aby šly srovnat snímky. */
+const frozen = params.has('cas') ? num('cas', 0) : null;
+let clock = frozen ?? 0;
+let occluder: Occluder | null = null;
+let routes: RouteData[] = [];
 let map: TileMap | null = null;
 let m: Manifest;
 /** Střed v pixelech průmětu (nula ve světovém počátku) a měřítko v CSS px na metr. */
@@ -40,6 +60,13 @@ function paint(): void {
   if (!map) return;
   const c = camera();
   map.frame(c);
+  const cam = [c.u - m.origin[0], c.v - m.origin[1], (c.scale * 2) / c.w, (c.scale * 2) / c.h] as const;
+  if (method === 'B') occluder?.draw(c, cam);
+  if (objects.count && m.depth) {
+    // Hloubka dlaždice platí pro střed pixelu své úrovně; země se na půl pixelu liší o pár centimetrů.
+    const bias = method === 'A' ? 0.02 + 0.75 * GROUND_STEP * 2 ** map.last.level : 0.02;
+    objects.draw(c, cam, m.depth, bias, clock);
+  }
   const l = map.last;
   if (!start.first && l.need && l.missing === 0) start.first = performance.now();
   if (!start.full && l.need && map.complete) start.full = performance.now();
@@ -47,12 +74,18 @@ function paint(): void {
 function draw(): void {
   if (queued || testing) return;
   queued = true;
-  requestAnimationFrame(() => { queued = false; if (!testing) { paint(); status(); } });
+  requestAnimationFrame((now) => {
+    queued = false;
+    if (testing) return;
+    if (frozen === null) clock = now / 1000;
+    paint(); status();
+    if (objects.count && frozen === null && !document.hidden) draw();
+  });
 }
 function status(): void {
   if (!map) return;
   const l = map.last;
-  $('status').textContent = `${fmt(view.pxm)} px/m · úroveň ${m.levels[l.level]!.px} · ${map.cache.size} dlaždic, ${fmt(mb(map.textureBytes), 0)} MB${map.errors ? ` · nedostupné: ${map.errors}, zkouší se znovu` : l.missing ? ' · načítá se' : ''}`;
+  $('status').textContent = `${fmt(view.pxm)} px/m · úroveň ${m.levels[l.level]!.px} · ${map.cache.size} dlaždic, ${fmt(mb(map.textureBytes), 0)} MB${objects.count ? ` · ve výřezu ${objects.last.people} chodců, ${objects.last.cars} vozidel` : ''}${map.errors ? ` · nedostupné: ${map.errors}, zkouší se znovu` : l.missing ? ' · načítá se' : ''}`;
   for (const b of document.querySelectorAll<HTMLButtonElement>('[data-zoom]')) b.setAttribute('aria-pressed', String(Math.abs(Number(b.dataset.zoom) - view.pxm) < 0.01));
 }
 const limits = () => ({ min: Math.min(4, 9), max: Math.max(36, 72 / dpr) });
@@ -80,7 +113,7 @@ function resize(pw?: number, ph?: number): void {
   if (map) { paint(); status(); }
 }
 /** Strop podle displeje; parametr `cache` (MB) ho změní pro zkoušky. */
-const tileLimit = () => (params.has('cache') ? Math.max(4, Math.floor((num('cache', 64) * 2 ** 20) / TEXTURE_BYTES)) : budgetTiles(w, h));
+const tileLimit = () => (params.has('cache') ? Math.max(4, Math.floor((num('cache', 64) * 2 ** 20) / (map?.tileBytes ?? 2 ** 20))) : budgetTiles(w, h));
 try {
   new ResizeObserver(([e]) => { const b = e!.devicePixelContentBoxSize?.[0]; resize(b?.inlineSize, b?.blockSize); }).observe(canvas, { box: 'device-pixel-content-box' });
 } catch {
@@ -132,64 +165,152 @@ canvas.addEventListener('keydown', (e) => {
 });
 for (const b of document.querySelectorAll<HTMLButtonElement>('[data-zoom]')) b.onclick = () => zoomAt(0, 0, Number(b.dataset.zoom) / view.pxm);
 canvas.addEventListener('webglcontextlost', (e) => e.preventDefault());
-canvas.addEventListener('webglcontextrestored', () => { map?.clear(); painter.init(); draw(); });
+canvas.addEventListener('webglcontextrestored', () => { map?.clear(); occluder?.clear(); painter.init(); occluder?.init(); objects.init(); draw(); });
 document.addEventListener('visibilitychange', () => { if (!document.hidden) draw(); });
 
-// ── Měření ───────────────────────────────────────────────────
-interface Coverage { snimkuBezDat: number; snimkuHrubsich: number; nejvicNepokryto: number }
-interface Report { id: string; prostredi: Record<string, string>; start: Record<string, { prvniObraz: number; uplny: number; pozadavku: number; MB: number }>; trasa: Record<string, FrameReport & Coverage & { pozadavku: number; MB: number }>; pamet: Record<string, number> }
-const STORE = 'mapa-test';
-async function settled(): Promise<void> {
-  while (!map!.complete || map!.last.missing) { paint(); await new Promise(requestAnimationFrame); }
+// ── Metoda a zátěž ───────────────────────────────────────────
+function configure(next: Method, count: Load): void {
+  method = next; load = count;
+  map!.depth = method === 'A';
+  map!.cache.limit = tileLimit();
+  if (method !== 'B') occluder?.clear();
+  objects.set(count[0] + count[1] ? populate(routes, ...count) : { people: [], cars: [] });
+  $<HTMLSelectElement>('method').value = method;
+  $<HTMLSelectElement>('load').value = load.join('-');
+  params.set('zakryti', method); params.set('zatez', load.join('-'));
+  const q = new URLSearchParams([...params].filter(([k]) => k !== 'test'));
+  history.replaceState(null, '', `?${q}`);
+  draw();
 }
-async function pass(): Promise<FrameReport & Coverage & { pozadavku: number; MB: number }> {
-  const q0 = map!.requests, b0 = map!.bytes, c: Coverage = { snimkuBezDat: 0, snimkuHrubsich: 0, nejvicNepokryto: 0 };
-  const r = await runRoute((p) => {
-    Object.assign(view, p); paint();
-    const l = map!.last;
+$('method').onchange = () => configure($<HTMLSelectElement>('method').value as Method, load);
+$('load').onchange = () => configure(method, parseLoad($<HTMLSelectElement>('load').value));
+
+// ── Měření ───────────────────────────────────────────────────
+interface Coverage { snimkuBezDat: number; snimkuHrubsich: number; snimkuBezGeometrie: number; nejvicNepokryto: number }
+interface Visible { chodcuPrumer: number; chodcuNejvic: number; vozidelPrumer: number; vozidelNejvic: number; kresleniPrumer: number; kresleniNejvic: number; trojuhelnikuPrumer: number; trojuhelnikuNejvic: number }
+type Pass = FrameReport & Coverage & { pozadavku: number; MB: number; veVyrezu: Visible; gpu: { median: number; p95: number; vzorku: number } | null };
+interface Run { metoda: Method; chodcu: number; vozidel: number; studena: Pass; zahrata: Pass; pamet: Record<string, number> }
+type StartInfo = { prvniObraz: number; uplny: number; pozadavku: number; MB: number };
+interface Report { verze: 2; id: string; kdy: string; vyhlazovani: boolean; prostredi: Record<string, string>; start: Record<string, StartInfo>; behy: Run[] }
+const STORE = 'mapa-test';
+const round = (v: number, d = 2) => Math.round(v * 10 ** d) / 10 ** d;
+const ready = () => map!.complete && !map!.last.missing && (method !== 'B' || (occluder?.complete ?? true));
+async function settled(): Promise<void> {
+  do { paint(); await new Promise(requestAnimationFrame); } while (!ready());
+}
+const traffic = () => ({ n: map!.requests + (occluder?.requests ?? 0), b: map!.bytes + (occluder?.bytes ?? 0) });
+async function pass(): Promise<Pass> {
+  const before = traffic(), c: Coverage = { snimkuBezDat: 0, snimkuHrubsich: 0, snimkuBezGeometrie: 0, nejvicNepokryto: 0 };
+  const people: number[] = [], cars: number[] = [], calls: number[] = [], tris: number[] = [];
+  timer.samples = [];
+  const r = await runRoute((p, t) => {
+    Object.assign(view, p); clock = t;
+    timer.begin(); paint(); timer.end();
+    const l = map!.last, o = objects.last, g = method === 'B' ? occluder?.last : undefined;
     if (l.missing) c.snimkuBezDat++;
     if (l.coarse) c.snimkuHrubsich++;
-    c.nejvicNepokryto = Math.max(c.nejvicNepokryto, Math.round((l.missing / Math.max(1, l.need)) * 100) / 100);
+    if (g?.missing) c.snimkuBezGeometrie++;
+    c.nejvicNepokryto = Math.max(c.nejvicNepokryto, round(l.missing / Math.max(1, l.need)));
+    const on = objects.count > 0;
+    people.push(on ? o.people : 0); cars.push(on ? o.cars : 0);
+    calls.push(painter.calls + (on ? o.calls : 0) + (g?.calls ?? 0));
+    tris.push(painter.calls * 2 + (on ? o.triangles : 0) + (g?.triangles ?? 0));
   });
-  return { ...r, ...c, pozadavku: map!.requests - q0, MB: Math.round(mb(map!.bytes - b0) * 100) / 100 };
+  const avg = (v: number[]) => round(v.reduce((a, b) => a + b, 0) / Math.max(1, v.length), 1), top = (v: number[]) => Math.max(0, ...v), after = traffic();
+  const gpu = timer.samples.length > 20 ? { median: round(quantile(timer.samples, 0.5)), p95: round(quantile(timer.samples, 0.95)), vzorku: timer.samples.length } : null;
+  return { ...r, ...c, pozadavku: after.n - before.n, MB: round(mb(after.b - before.b)), gpu,
+    veVyrezu: { chodcuPrumer: avg(people), chodcuNejvic: top(people), vozidelPrumer: avg(cars), vozidelNejvic: top(cars), kresleniPrumer: avg(calls), kresleniNejvic: top(calls), trojuhelnikuPrumer: Math.round(avg(tris)), trojuhelnikuNejvic: top(tris) } };
 }
-const startInfo = () => ({ prvniObraz: Math.round(start.first), uplny: Math.round(start.full), pozadavku: map!.requests, MB: Math.round(mb(map!.bytes) * 100) / 100 });
-/** 1. načtení: studený start a trasa dvakrát. 2. načtení: start s HTTP cache prohlížeče. */
-async function test(stage: number): Promise<void> {
-  testing = true;
-  $('status').textContent = 'Měří se, nechte stránku na popředí…';
-  await settled();
-  if (stage === 1) {
-    const report: Report = { id: m.id, prostredi: environment(painter.gl), start: { studeny: startInfo() }, trasa: {}, pamet: {} };
-    await new Promise((r) => setTimeout(r, 500));
-    map!.clear();
-    report.trasa.studena = await pass();
-    report.trasa.zahrata = await pass();
-    report.pamet = { dlazdicNejvic: map!.cache.peak, strop: map!.cache.limit, texturyMB: Math.round(mb(map!.cache.peak * TEXTURE_BYTES)), vyrazeno: map!.cache.evicted, rozbalenychObrazuNejvic: map!.peakBitmaps };
-    sessionStorage.setItem(STORE, JSON.stringify(report));
-    params.set('test', '2');
-    location.search = params.toString();
-    return;
-  }
-  const report = JSON.parse(sessionStorage.getItem(STORE) ?? '{}') as Report;
-  report.start = { ...report.start, opakovany: startInfo() };
-  testing = false;
-  Object.assign(window, { vysledekTrasy: report });
-  const line = (n: string, t: Report['trasa'][string]) => `${n}: ${fmt(t.fps)} FPS, medián ${fmt(t.median)} ms, p95 ${fmt(t.p95)} ms, nejdelší ${fmt(t.max)} ms\n  snímků nad 20 ms: ${t.over20} z ${t.frames}, skript medián ${fmt(t.workMedian, 2)} ms\n  snímků s nepokrytým místem ${t.snimkuBezDat}, s hrubším podkladem ${t.snimkuHrubsich}\n  ${t.pozadavku} požadavků, ${fmt(t.MB, 2)} MB`;
-  const s = (n: string, t: Report['start'][string]) => `${n}: první obraz ${t.prvniObraz} ms, úplný ${t.uplny} ms (${t.pozadavku} požadavků, ${fmt(t.MB, 2)} MB)`;
-  $('report').textContent = [`2D, sada ${report.id}`, s('Studený start', report.start.studeny!), s('Opakovaný start', report.start.opakovany!), line('Trasa, studená cache', report.trasa.studena!), line('Trasa, zahřátá cache', report.trasa.zahrata!), `Textury nejvýš ${report.pamet.texturyMB} MB (${report.pamet.dlazdicNejvic} dlaždic, strop ${report.pamet.strop})`, ...Object.entries(report.prostredi).map(([k, v]) => `${k}: ${v}`), '', JSON.stringify(report)].join('\n');
+async function measure(next: Method, count: Load): Promise<Run> {
+  configure(next, count);
+  const mode = (q: RequestCache) => { map!.fetchMode = q; if (occluder) occluder.fetchMode = q; };
+  mode('reload');
+  map!.clear(); occluder?.clear();
+  map!.cache.peak = 0; map!.cache.evicted = 0; map!.peakBitmaps = 0; if (occluder) occluder.peak = 0;
+  const studena = await pass();
+  mode('default');
+  const zahrata = await pass();
+  const textures = mb(map!.cache.peak * map!.tileBytes), geometry = mb(occluder && method === 'B' ? occluder.peak : 0), models = mb(objects.count ? objects.memory : 0);
+  return { metoda: method, chodcu: count[0], vozidel: count[1], studena, zahrata, pamet: { dlazdicNejvic: map!.cache.peak, strop: map!.cache.limit, vyrazeno: map!.cache.evicted, rozbalenychObrazuNejvic: map!.peakBitmaps, texturyMB: round(textures, 1), pomocnaGeometrieMB: round(geometry, 2), objektyMB: round(models, 2), celkemMB: round(textures + geometry + models, 1) } };
+}
+const startInfo = (): StartInfo => ({ prvniObraz: Math.round(start.first), uplny: Math.round(start.full), pozadavku: traffic().n, MB: round(mb(traffic().b)) });
+const PLANS: Record<string, readonly (readonly [Method, Load])[]> = {
+  srovnani: [['0', LOADS[0]!], ['A', LOADS[2]!], ['B', LOADS[2]!]],
+  uplne: [['0', LOADS[0]!], ['A', LOADS[0]!], ['B', LOADS[0]!], ['A', LOADS[1]!], ['B', LOADS[1]!], ['A', LOADS[2]!], ['B', LOADS[2]!], ['A', LOADS[3]!], ['B', LOADS[3]!]],
+};
+function describe(r: Report): string {
+  const s = (n: string, t: StartInfo) => `${n}: první obraz ${t.prvniObraz} ms, úplný ${t.uplny} ms (${t.pozadavku} požadavků, načteno ${fmt(t.MB, 2)} MB včetně cache prohlížeče)`;
+  const line = (n: string, t: Pass) => `  ${n}: ${fmt(t.fps)} FPS, medián ${fmt(t.median)}, p95 ${fmt(t.p95)}, nejdelší ${fmt(t.max)} ms; nad 20 ms ${t.over20} z ${t.frames}\n    skript medián ${fmt(t.workMedian, 2)}, p95 ${fmt(t.workP95, 2)} ms; GPU ${t.gpu ? `medián ${fmt(t.gpu.median, 2)}, p95 ${fmt(t.gpu.p95, 2)} ms` : 'prohlížeč neměří'}\n    bez obrazu ${t.snimkuBezDat}, hrubší podklad ${t.snimkuHrubsich}, bez pomocné geometrie ${t.snimkuBezGeometrie} snímků; ${t.pozadavku} požadavků, ${fmt(t.MB, 2)} MB`;
+  return [`2D, sada ${r.id}, vyhlazování ${r.vyhlazovani ? 'zapnuté' : 'vypnuté'}`, ...Object.entries(r.start).map(([k, v]) => s(k === 'studeny' ? 'Studený start' : 'Opakovaný start', v)),
+    ...r.behy.flatMap((b) => [`\n${METHOD_NAME[b.metoda]}, ${b.chodcu} chodců, ${b.vozidel} vozidel`, line('studená', b.studena), line('zahřátá', b.zahrata),
+      `  ve výřezu průměr ${fmt(b.zahrata.veVyrezu.chodcuPrumer)} + ${fmt(b.zahrata.veVyrezu.vozidelPrumer)}, nejvíc ${b.zahrata.veVyrezu.chodcuNejvic} + ${b.zahrata.veVyrezu.vozidelNejvic}; ${fmt(b.zahrata.veVyrezu.kresleniPrumer, 0)} vykreslení, ${b.zahrata.veVyrezu.trojuhelnikuPrumer.toLocaleString('cs')} trojúhelníků`,
+      `  paměť (odhad): dlaždice ${fmt(b.pamet.texturyMB!)} + geometrie ${fmt(b.pamet.pomocnaGeometrieMB!)} + objekty ${fmt(b.pamet.objektyMB!, 2)} = ${fmt(b.pamet.celkemMB!)} MB`]), '', ...Object.entries(r.prostredi).map(([k, v]) => `${k}: ${v}`)].join('\n');
+}
+let latest: Report | null = null;
+function show(r: Report): void {
+  latest = r;
+  Object.assign(window, { vysledekTrasy: r });
+  $('report').textContent = describe(r);
   $('result').hidden = false;
-  history.replaceState(null, '', '?' + new URLSearchParams([...params].filter(([k]) => k !== 'test')));
+  $('copied').textContent = '';
+}
+/** 1: studený start a trasa dvakrát, 2: po opětovném načtení start s HTTP cache, jméno plánu: více nastavení po sobě. */
+async function test(stage: string): Promise<void> {
+  testing = true;
+  const say = (v: string) => { $('status').textContent = `${v} Nechte stránku na popředí.`; };
+  const keep = [method, load] as const;
+  say('Měří se…');
+  await settled();
+  const head = (): Report => ({ verze: 2, id: m.id, kdy: new Date().toISOString(), vyhlazovani: painter.gl.getContextAttributes()?.antialias ?? false, prostredi: environment(painter.gl), start: {}, behy: [] });
+  let r: Report;
+  if (stage === '2') {
+    r = JSON.parse(sessionStorage.getItem(STORE) ?? 'null') as Report ?? head();
+    r.start.opakovany = startInfo();
+  } else {
+    r = head();
+    if (stage === '1') r.start.studeny = startInfo();
+    const plan = PLANS[stage] ?? [keep];
+    await new Promise((q) => setTimeout(q, 500));
+    for (const [i, [a, b]] of plan.entries()) { say(`Měření ${i + 1} z ${plan.length}: ${METHOD_NAME[a]}, ${b[0]} chodců, ${b[1]} vozidel.`); r.behy.push(await measure(a, b)); }
+    if (stage === '1') {
+      sessionStorage.setItem(STORE, JSON.stringify(r));
+      params.set('test', '2');
+      location.search = params.toString();
+      return;
+    }
+  }
+  testing = false;
+  params.delete('test');
+  configure(...keep);
+  show(r);
   Object.assign(view, { u: home[0], v: home[1], pxm: 10.3 });
   draw();
 }
-$('test').onclick = () => { params.set('test', '1'); location.search = params.toString(); };
+const launch = (stage: string) => { params.set('test', stage); location.search = params.toString(); };
+$('test').onclick = () => launch('1');
+$('compare').onclick = () => launch('srovnani');
+$('compareAll').onclick = () => launch('uplne');
 $('close').onclick = () => { $('result').hidden = true; };
-$('copy').onclick = async () => {
-  try { await navigator.clipboard.writeText($('report').textContent ?? ''); } catch {
-    // Přes http v místní síti schránka není dostupná: text se aspoň označí.
-    getSelection()?.selectAllChildren($('report'));
-  }
+/** Přes http v místní síti není Clipboard API; starší příkaz pro kopírování tam funguje. */
+async function copy(text: string): Promise<boolean> {
+  try { await navigator.clipboard.writeText(text); return true; } catch { /* zkusí se starší způsob */ }
+  const t = document.createElement('textarea');
+  t.value = text; t.readOnly = true; t.style.cssText = 'position:fixed;top:0;left:0;opacity:0';
+  document.body.append(t);
+  t.focus(); t.select(); t.setSelectionRange(0, text.length);
+  let ok = false;
+  try { ok = document.execCommand('copy'); } catch { ok = false; }
+  t.remove();
+  return ok;
+}
+$('copy').onclick = async () => { const ok = latest && await copy(`${describe(latest)}\n\n${JSON.stringify(latest)}`); $('copied').textContent = ok ? 'Zkopírováno' : 'Kopírování nejde, použijte stažení'; };
+$('save').onclick = () => {
+  if (!latest) return;
+  const a = document.createElement('a'), url = URL.createObjectURL(new Blob([JSON.stringify(latest, null, 1)], { type: 'application/json' }));
+  a.href = url; a.download = `mereni-${latest.id}-${latest.kdy.slice(0, 16).replace(/[:T]/g, '-')}.json`;
+  document.body.append(a); a.click(); a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 60_000);
+  $('copied').textContent = 'Uloženo do stažených souborů';
 };
 
 // ── Start ────────────────────────────────────────────────────
@@ -207,14 +328,23 @@ async function begin(): Promise<void> {
   if (!r.ok) throw new Error(`Manifest sady „${id}“ se nepodařilo načíst.`);
   m = (await r.json()) as Manifest;
   map = new TileMap(m, base, painter, tileLimit(), draw);
-  const stage = Number(params.get('test'));
-  if (stage === 1) map.fetchMode = 'reload';
+  const stage = params.get('test');
+  if (stage === '1') map.fetchMode = 'reload';
+  if (m.geometry && m.depth && m.traffic) {
+    occluder = new Occluder(painter.gl, m, base, draw);
+    occluder.fetchMode = map.fetchMode;
+    routes = ((await (await fetch(`${base}${m.traffic}?v=${m.build}`)).json()) as { routes: RouteData[] }).routes;
+  } else for (const q of ['method', 'load', 'compare', 'compareAll']) $<HTMLButtonElement>(q).disabled = true; // starší sada bez hloubky
   clampView();
+  if (occluder) configure(method, load); else { method = '0'; load = LOADS[0]!; }
   resize();
   if (stage) await test(stage);
 }
 Object.assign(window, { mapa: {
   set(u: number, v: number, pxm: number) { Object.assign(view, { u, v, pxm }); paint(); },
+  configure, objects, occluder: () => occluder, paint, measure,
+  time(t: number) { clock = t; paint(); },
+  mask(on: boolean) { objects.mask = on; paint(); },
   async settled() { await settled(); paint(); },
   get state() { return { ...map!.last, cache: map!.cache.size, limit: map!.cache.limit, peak: map!.cache.peak, requests: map!.requests, bytes: map!.bytes, view: { ...view }, start: { ...start }, idle: map!.idle }; },
   get manifest() { return m; }, tiles: () => map, painter,
