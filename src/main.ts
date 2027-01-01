@@ -5,7 +5,9 @@ import { bakePaving, type BakedPaving } from './pavingBake';
 import { SCENES, buildScene, describe, type SceneId, type StreetModel } from './scene';
 import { formatReport, measureNight } from './diagnostics';
 import { Materials, type MaterialMode } from './materials';
-import { FORESHORTENING, View } from './view';
+import { JOINT_SHARE, NOMINAL, Rig, STONE_SCALE } from './rig';
+import { environment, runRoute } from './mapa/route';
+import { FIXED_ZOOM, FORESHORTENING, View } from './view';
 
 const $ = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
 const DEFAULT_SEED = 'collina-1934';
@@ -13,19 +15,10 @@ const canvas = $<HTMLCanvasElement>('scene');
 const params = new URLSearchParams(location.search);
 
 const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, alpha: true, preserveDrawingBuffer: true });
-renderer.shadowMap.enabled = true;
-renderer.shadowMap.type = THREE.PCFShadowMap;
-renderer.toneMapping = THREE.ACESFilmicToneMapping;
 const scene = new THREE.Scene();
 const view = new View(canvas);
 
-const sky = new THREE.HemisphereLight();
-const sun = new THREE.DirectionalLight();
-sun.castShadow = true;
-sun.shadow.mapSize.set(4096, 4096);
-sun.shadow.bias = -0.0004;
-sun.shadow.normalBias = 0.035;
-scene.add(sky, sun, sun.target);
+const rig = new Rig(renderer, scene);
 let lamps: THREE.PointLight[] = [];
 
 let model: StreetModel | null = null;
@@ -36,15 +29,15 @@ const MODE_IDS = { A: 'matA', B: 'matB', C: 'matC', D: 'matD' } as const;
 const ALL_MODES = ['A', 'B', 'C', 'D'] as const;
 const wanted = (params.get('material') ?? '').toUpperCase();
 let mode: MaterialMode = ALL_MODES.find((m) => m === wanted) ?? 'D';
-/** Nominální šířka řady; odpovídá kamenům bitmapy z iterace 03. */
-const NOMINAL = 0.16;
 const clamp = (v: number, a: number, b: number, d: number) => (Number.isFinite(v) && v > 0 ? Math.min(b, Math.max(a, v)) : d);
-let stoneScale = clamp(Number(params.get('kamen')), 0.75, 5, 3);
-let jointShare = clamp(Number(params.get('spara')), 0.04, 0.3, 0.12);
+let stoneScale = clamp(Number(params.get('kamen')), 0.75, 5, STONE_SCALE);
+let jointShare = clamp(Number(params.get('spara')), 0.04, 0.3, JOINT_SHARE);
 let paving: { data: Paving; baked: BakedPaving; key: string } | null = null;
 let queued = false;
 // Během měření kreslí jen měření samo.
 let busy = params.get('mereni') === '1';
+const comparing = params.get('trasa') === '1' || params.get('holy') === '1';
+if (params.get('holy') === '1') $('panel').style.display = 'none';
 
 function draw(): void {
   if (queued || busy) return;
@@ -62,15 +55,7 @@ function applyLight(redraw = true): void {
   $('night').setAttribute('aria-pressed', String(night));
   $('night').textContent = night ? 'Den' : 'Noc';
   model?.materials.setNight(night);
-  if (night) {
-    sky.color.set(0x5f7fb8); sky.groundColor.set(0x2a2632); sky.intensity = 0.95;
-    sun.color.set(0x9db8ea); sun.intensity = 0.85;
-    renderer.toneMappingExposure = 1.15;
-  } else {
-    sky.color.set(0xcfe0f2); sky.groundColor.set(0xa98f6c); sky.intensity = 1.75;
-    sun.color.set(0xffe3b8); sun.intensity = 3.9;
-    renderer.toneMappingExposure = 0.92;
-  }
+  rig.setNight(night);
   // Ve dne se světla vypnou úplně, aby je shader nepočítal.
   lamps.forEach((l) => (l.visible = night));
   if (redraw) draw();
@@ -136,23 +121,8 @@ function rebuild(next: string): void {
   });
   scene.add(...lamps);
 
-  const mid = model.centre;
-  view.setHome(mid);
-  sun.target.position.copy(mid);
-  sun.position.copy(mid).add(new THREE.Vector3(-34, 62, 48));
-  const c = sun.shadow.camera;
-  const R = model.shadowRadius;
-  Object.assign(c, { left: -R, right: R, top: R * 0.87, bottom: -R * 0.87, near: 86 - 1.7 * R, far: 86 + 1.8 * R });
-  // Posun je v poměrné hloubce; u rozměrnější scény by pata zdi propouštěla světlo.
-  sun.shadow.bias = sceneId === 'nepravidelna' ? -0.0001 : -0.0004;
-  // Větší scéna dostane jemnější mapu stínů, pokud ji karta umí.
-  const size = sceneId !== 'ulice' ? Math.min(8192, renderer.capabilities.maxTextureSize) : 4096;
-  if (sun.shadow.mapSize.x !== size) {
-    sun.shadow.mapSize.set(size, size);
-    sun.shadow.map?.dispose();
-    sun.shadow.map = null;
-  }
-  c.updateProjectionMatrix();
+  view.setHome(model.centre);
+  rig.place(model);
 
   $<HTMLInputElement>('seed').value = seed;
   $('houses').replaceChildren(...describe(model).map(({ name, info }) => {
@@ -194,6 +164,7 @@ $('measure').onclick = () => {
   if ($<HTMLInputElement>('cold').checked) q.set('studene', '1');
   location.search = q.toString();
 };
+$('tour').onclick = () => { location.search = new URLSearchParams({ scena: sceneId, seed, material: mode, kamen: String(stoneScale), spara: String(jointShare), trasa: '1' }).toString(); };
 $<HTMLFormElement>('seedForm').onsubmit = (e) => {
   e.preventDefault();
   rebuild($<HTMLInputElement>('seed').value);
@@ -208,7 +179,8 @@ view.controls.addEventListener('change', draw);
 function resize(): void {
   const w = innerWidth;
   const h = innerHeight;
-  renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
+  // Srovnání s 2D musí běžet v plném rozlišení displeje, běžný náhled stačí poloviční.
+  renderer.setPixelRatio(comparing ? devicePixelRatio : Math.min(devicePixelRatio, 2));
   renderer.setSize(w, h, false);
   view.resize(w, h);
   draw();
@@ -233,6 +205,35 @@ resize();
 rebuild(seed);
 if (mode === 'D') setStones(stoneScale, jointShare); else setMaterial(mode);
 fixed();
+/** Pevný pohled na bod průmětu (u, v) v pixelech 36 px/m; stejné souřadnice má 2D prohlížeč. */
+function lookAt(u: number, v: number, pxm: number): void {
+  const right = new THREE.Vector3(1, 0, -1).normalize(), up = new THREE.Vector3(-1, 2, -1).normalize();
+  view.fixed(right.multiplyScalar(u / FIXED_ZOOM).addScaledVector(up, -v / FIXED_ZOOM), pxm / FORESHORTENING);
+}
+if (params.has('u') && params.has('v')) { lookAt(Number(params.get('u')), Number(params.get('v')), Number(params.get('m')) || 10.3); draw(); }
+
+/** Stejná trasa jako ve 2D (`?trasa=1`): první průjezd po načtení a druhý se vším připraveným. */
+async function runTour(): Promise<void> {
+  busy = true;
+  const ready = performance.now();
+  $('panel').style.display = 'none';
+  renderer.render(scene, view.camera);
+  const gl = renderer.getContext();
+  gl.readPixels(0, 0, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, new Uint8Array(4));
+  const first = performance.now();
+  const go = () => runRoute((p) => { lookAt(p.u, p.v, p.pxm); renderer.render(scene, view.camera); });
+  const report = {
+    rezim: '3D', scena: sceneId, seed, kamen: stoneScale, start: { sestaveno: Math.round(ready), prvniSnimek: Math.round(first) },
+    trasa: { prvni: await go(), druha: await go() }, trojuhelniku: model!.triangles, prostredi: environment(gl),
+  };
+  busy = false;
+  $('panel').style.display = '';
+  $<HTMLDetailsElement>('tourBox').open = true;
+  const line = (n: string, t: typeof report.trasa.prvni) => `${n}: ${t.fps} FPS, medián ${t.median} ms, p95 ${t.p95} ms, nad 20 ms ${t.over20} z ${t.frames}`;
+  $('tourReport').textContent = [`První snímek za ${report.start.prvniSnimek} ms`, line('První průjezd', report.trasa.prvni), line('Druhý průjezd', report.trasa.druha), '', JSON.stringify(report)].join('\n');
+  Object.assign(window, { vysledekTrasy: report });
+  fixed();
+}
 
 async function runMeasurement(): Promise<void> {
   const out = $('report');
@@ -256,5 +257,6 @@ async function runMeasurement(): Promise<void> {
 }
 
 // Přístup z konzole a pro automatické ověření.
-Object.assign(window, { preview: { view, scene, rebuild, fit, fixed, THREE, renderer, setMaterial, setStones, layPaving, get paving() { return paving; }, get model() { return model; } } });
+Object.assign(window, { preview: { view, scene, rebuild, fit, fixed, THREE, renderer, setMaterial, setStones, lookAt, layPaving, get paving() { return paving; }, get model() { return model; } } });
 if (measuring) await runMeasurement();
+if (params.get('trasa') === '1') await runTour();

@@ -19,7 +19,10 @@ npm install
 npm run dev      # vypíše adresu, obvykle http://localhost:5173
 npm run build    # kontrola typů a sestavení do dist/
 npm run preview  # náhled sestavené verze
+npm test         # technické testy dlaždic, cache a 2D prohlížeče
 ```
+
+Předpečený 2D obraz pro počítač i telefon popisuje kapitola [Předpečená čtvrť](#předpečená-čtvrť-a-2d-prohlížeč-iterace-05a).
 
 ## Ovládání
 
@@ -36,7 +39,7 @@ npm run preview  # náhled sestavené verze
 | Měřítko pevného pohledu | 10,3 / 20 / 36 px/m | |
 | Velikost kamenů a spár (režim D) | posuvníky, 1× až 4× | |
 
-Scéna, seed, materiály i noční režim jsou v adrese, například `?scena=ctvrt&seed=via-7&material=B&noc=1`. V režimu D přibývá `kamen` (násobek řady 16 cm, 0,75 až 5, výchozí 3) a `spara` (podíl spáry na šířce řady, 0,04 až 0,3, výchozí 0,12). Výchozí je režim D. Stejný seed dá stejnou scénu. Rozbalovací seznam domů ukazuje jejich parametry, počet trojúhelníků, čas výpočtu geometrie a otisk, podle kterého lze shodu ověřit.
+Scéna, seed, materiály i noční režim jsou v adrese, například `?scena=ctvrt&seed=via-7&material=B&noc=1`. V režimu D přibývá `kamen` (násobek řady 16 cm, 0,75 až 5, výchozí 4) a `spara` (podíl spáry na šířce řady, 0,04 až 0,3, výchozí 0,12). Výchozí je režim D. Stejný seed dá stejnou scénu. Rozbalovací seznam domů ukazuje jejich parametry, počet trojúhelníků, čas výpočtu geometrie a otisk, podle kterého lze shodu ověřit.
 
 ## Souřadnice a projekce
 
@@ -55,7 +58,13 @@ Scéna, seed, materiály i noční režim jsou v adrese, například `?scena=ctv
 | `src/terrain.ts` | jediný zdroj výšek: ulice, chodníky, svah, zahrada |
 | `src/builder.ts` | skladač geometrie; slévá díly podle materiálu |
 | `src/materials.ts` | povrchy počítané ze světové pozice, režimy A, B, C |
+| `src/rig.ts` | nebe, slunce a stíny společné pro náhled i baker |
 | `src/diagnostics.ts` | měření přepnutí na noc |
+| `src/bake.ts`, `bake.html` | iterace 05A: pracovní stránka bakeru |
+| `src/mapa/`, `mapa.html` | iterace 05A: 2D prohlížeč, nedováží nic z 3D části |
+| `tools/bake.mjs`, `tools/pyramid.mjs` | iterace 05A: pečení, zmenšování, komprese |
+| `tools/serve.mjs`, `tools/server.mjs` | iterace 05A: server pro počítač a telefon |
+| `tests/` | technické testy (`npm test`) |
 | `tools/prepare_textures.py` | příprava runtime kopií textur z originálů |
 | `src/facade.ts` | okna, dveře, okenice, balkony, markýzy, štíty |
 | `src/roof.ts` | sedlová střecha z jednotlivých tašek, pobytová terasa |
@@ -135,11 +144,69 @@ Mění se jen vozovka. Chodníky a omítky zůstávají v hybridu C.
 
 Příprava (`python tools/prepare_stones.py <originály> [nahled.png]`, potřebuje numpy, scipy, Pillow): najde kámen v každé buňce, odřízne pozadí, mřížku a zář, zmenší ho a uloží. Kresba kamenů se nemění a originály se jen čtou.
 
-**Doporučené nastavení je 3×**: řada 47 cm, spára 5,8 cm. Je to nadsázka kvůli čitelnosti při 10,3 px/m, skutečná kostka má kolem 16 cm. Šířka řady se mírně zaokrouhlí, aby se na šířku ulice vešel celý počet řad.
+**Výchozí nastavení je 4×**: řada 65 cm, spára 7,7 cm (rozhodnutí zadavatele, iterace 04 doporučovala 3×). Je to nadsázka kvůli čitelnosti při 10,3 px/m, skutečná kostka má kolem 16 cm. Šířka řady se mírně zaokrouhlí, aby se na šířku ulice vešel celý počet řad.
 
 ### Měření přepnutí na noc
 
 Panel „Měření přepnutí na noc“ stránku znovu načte a změří první a opakované přepnutí. Sloupec *celkem* končí dokončením snímku, *js* je zablokovaná stránka, *překlad* čekání na překlad shaderů uvnitř js, *gpu* čas z časovače GPU. Je-li první přepnutí výrazně delší než druhé, rozdíl připadá na jednorázovou přípravu nočních shaderů. Ustálený noční snímek ukazuje trvalou zátěž. Parametr `&lamp=9` v adrese měření omezí počet lamp.
+
+## Předpečená čtvrť a 2D prohlížeč (iterace 05A)
+
+![Srovnání 3D a 2D](docs/iterace-05a/02-krizovatka-collina-1934.jpg)
+
+Křivá čtvrť se jednou vykreslí do obrazových dlaždic. Prohlížeč pak stahuje jen obrázky, bez geometrie, materiálů a světel.
+
+```
+npm install
+npm run build                     # sestaví všechny tři stránky
+npm run bake -- --seed collina-1934
+npm run bake -- --seed roma
+npm run mapa                      # server, vypíše adresy pro počítač i telefon
+```
+
+- **Počítač:** `http://localhost:4180/mapa.html`, 3D reference je na `http://localhost:4180/`.
+- **Telefon:** musí být ve stejné síti. Otevřete adresu, kterou `npm run mapa` vypíše u řádku „z telefonu“. Při prvním spuštění Windows nabídne povolení Node.js ve firewallu, stačí soukromá síť.
+- **Sady** se ukládají do `../model-preview-podklady/iterace-05a/sady`, mimo repozitář. Jinou složku určí `--sady <cesta>` nebo proměnná `SADY`, u obou příkazů stejně.
+- **Prohlížeč pro pečení** je nainstalovaný Chrome nebo Edge. Jiný určí `--prohlizec <cesta>`. Všechny volby vypíše `npm run bake -- --help`.
+
+Adresa 2D prohlížeče bere `sada`, `u`, `v` (střed pohledu), `m` (px/m), `cache` (strop v MB) a `holy=1` (bez ovládání). Parametry `u`, `v`, `m` a `holy` zná i 3D náhled, takže lze otevřít přesně stejný výřez.
+
+### Jak se peče
+
+1. `npm run bake` otevře na pozadí stránku `bake.html`. Ta sestaví scénu stejným kódem jako 3D náhled, v denním světle, s dlažbou 4×.
+2. Obálka se spočítá ze všech vrcholů, tedy i s přesahy střech. Celý obraz se vykresluje po výřezech 1024 × 1024 px; na grafické kartě nikdy není vcelku. Mapa stínů se počítá jednou pro celou scénu, takže stíny vrhají i objekty mimo výřez.
+3. Three.js rozptyluje hrany stínů šumem podle polohy pixelu na plátně. Baker polohu počítá v celém obraze, aby šum přes hranice výřezů navazoval. Návaznost pokaždé ověří kontrolním výřezem přes hranice ostatních.
+4. Úrovně 18 a 9 px/m vznikají zmenšením nejvyšší úrovně (Lanczos, osm vzorků na osu, ve světelné škále). Filtr čte sousední dlaždice, hranice proto nemají šev.
+5. Dlaždice se uloží bezztrátově. Hotová sada nahradí starou až po úspěšném dokončení.
+
+Surový obraz drží Node v operační paměti: 4 B na pixel, u této čtvrti asi 115 MB. Pro město řádově větší by bylo nutné odkládat výřezy na disk.
+
+### Formát sady
+
+- Souřadnice obrazu jsou pixely při 36 px/m: `u = (x − z) · 36 · cos 30°`, `v = (x + z) · 18 − y · 36`. `origin` v manifestu je poloha světového počátku v obraze. Všechny úrovně začínají ve stejném rohu a každá je přesně poloviční.
+- Dlaždice nese 512 × 512 px obsahu a po obvodu 2 px ze sousedů, soubor má tedy 516 × 516 px. Přesah brání spárám při plynulém přiblížení.
+- Cesta je `{px}/{i}_{j}.webp`. Zcela prázdné dlaždice se neukládají, `present` v manifestu je vyznačuje nulou.
+- `manifest.json` obsahuje seed, otisk geometrie, materiál, projekci, rozsah, úrovně, velikosti, prostředí a časy pečení.
+- Zvolený formát je WebP bez ztráty: na vzorku 42 dlaždic vyšel o 35 % menší než PNG, dekódování trvalo 6,3 ms proti 3,9 ms na dlaždici. Porovnání zopakuje volba `--porovnat`.
+
+### Jak se zobrazuje
+
+- Jedna úroveň se vybere podle skutečných pixelů displeje tak, aby se zvětšovala nejvýš o 10 %. Kreslí se ve WebGL 2 jako texturované obdélníky se společnými hranami; Canvas 2D dělá při zlomkovém přiblížení mezi dlaždicemi spáry.
+- Dokud dlaždice chybí, nahradí ji výřez hrubší úrovně nebo jemnější potomci.
+- Pořadí načítání: hrubý podklad, viditelný detail, sousední dlaždice. Běží nejvýš 6 požadavků, nepotřebné se ruší, neúspěšné se opakují s prodlevou.
+- Cache má strop podle plochy displeje, ne podle velikosti města. Jedna dlaždice zabírá v grafické paměti 1,02 MB.
+
+### Test trasy
+
+Tlačítko „Test trasy“ je ve 2D i ve 3D. Obě stránky projedou 28 sekund stejnou trasu, dvakrát po sobě, a vypíšou medián, 95. percentil a FPS. 2D měří i studený a opakovaný start, přenos, výpadky pokrytí a paměť.
+
+Na telefonu:
+
+1. Zapněte 60Hz obnovování displeje, vypněte úsporný režim a nechte obrazovku rozsvícenou.
+2. Otevřete `mapa.html`, klepněte na „Test trasy“ a počkejte asi minutu, než se objeví výsledek.
+3. Výsledek zkopírujte nebo vyfoťte. Totéž zopakujte ve 3D na adrese bez `mapa.html` (v panelu „Test trasy“, „Projet trasu“).
+
+Cíl je 95. percentil do 20 ms na trase se zahřátou cache.
 
 ## Známá omezení
 
@@ -152,3 +219,6 @@ Panel „Měření přepnutí na noc“ stránku znovu načte a změří první 
 - Interiéry mají jen výlohy obchodů. Ostatní okna jsou neprůhledná.
 - Auta a stromy jsou zjednodušené.
 - Ovládání není laděné pro mobil.
+- Předpečený obraz má nejvýš 36 px/m. Na displeji telefonu (DPR 2,75) je ostrý asi do 13 CSS px/m, blíž se zvětšuje a měkne.
+- Nápisy se při pečení kreslí písmem počítače, který peče. Sady z různých počítačů se v nich mohou lišit.
+- Zaparkovaná auta jsou součástí statické scény, proto jsou i v předpečeném obraze.

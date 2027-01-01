@@ -1,0 +1,23 @@
+<!doctype html>
+<html lang="cs">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover" />
+    <title>Město ve svahu – předpečený obraz</title>
+    <link rel="icon" href="data:," />
+  </head>
+  <body>
+    <canvas id="map" tabindex="0" aria-label="Obraz města; tažením posunete, dvěma prsty nebo kolečkem přiblížíte"></canvas>
+    <header id="bar">
+      <select id="set" aria-label="Sada"></select>
+      <div role="group" aria-label="Měřítko"><button data-zoom="9">9</button><button data-zoom="10.3">10,3</button><button data-zoom="18">18</button><button data-zoom="36">36 px/m</button></div>
+      <button id="test">Test trasy</button>
+    </header>
+    <p id="status" role="status"></p>
+    <section id="result" hidden>
+      <pre id="report"></pre>
+      <div><button id="copy">Kopírovat</button><button id="close">Zavřít</button></div>
+    </section>
+    <script type="module" src="/src/mapa/main.ts"></script>
+  </body>
+</html>
