@@ -1,4 +1,4 @@
-import { program, uniforms } from './gl.ts';
+import { linked, uniforms, type Pending } from './gl.ts';
 import type { Manifest } from './grid.ts';
 import type { Lamplight } from './lamplight.ts';
 import { LUMA, RADIUS, STRETCH, TAPS, sampleLocal, unpackLocal } from './local.ts';
@@ -63,6 +63,8 @@ export class LocalLight {
   private timer: GpuTimer;
   private changed: () => void;
   private pass: { p: WebGLProgram; u: Record<'uSize' | 'uRow' | 'uAnchor' | 'four' | 'rest' | 'sun0' | 'sun1' | 'sun2' | 'uSun' | 'uDir' | 'uTexel' | 'uWeight' | 'uGrid' | 'uLevel' | 'uReach' | 'uOpen', WebGLUniformLocation | null> } | null = null;
+  /** Program se překládá na pozadí, aby první snímek nečekal. */
+  private coming: Pending | null = null;
   private maps: WebGLTexture[] = [];
   private target: { tex: WebGLTexture; fbo: WebGLFramebuffer; w: number } | null = null;
   private loading = false;
@@ -83,10 +85,10 @@ export class LocalLight {
   get memory(): number { return (this.maps.length ? this.map.nx * this.map.nz * 6 : 0) + (this.target ? this.target.w * 8 : 0); }
   clearStats(): void { this.spent = []; this.waited = 0; }
   /** Po ztrátě kontextu se staré objekty jen zapomenou. Rozbalené mapy zůstávají, znovu se nestahují. */
-  init(): void { this.pass = null; this.maps = []; this.target = null; this.probe?.done(null); this.ask?.done(null); this.probe = this.ask = null; }
+  init(): void { this.pass = null; this.coming = null; this.maps = []; this.target = null; this.probe?.done(null); this.ask?.done(null); this.probe = this.ask = null; }
   free(): void {
     const gl = this.gl;
-    if (this.pass) gl.deleteProgram(this.pass.p);
+    if (this.coming) gl.deleteProgram(this.coming.p);
     for (const t of this.maps) gl.deleteTexture(t);
     if (this.target) { gl.deleteTexture(this.target.tex); gl.deleteFramebuffer(this.target.fbo); }
     this.init(); this.open = 0; this.layers = null;
@@ -116,7 +118,8 @@ export class LocalLight {
   private prepare(width: number): void {
     const gl = this.gl, { nx, nz } = this.map, v = this.layers!;
     if (!this.pass) {
-      const p = program(gl, VS, FS, ['iPos', 'iDir']), u = uniforms(gl, p, ['uSize', 'uRow', 'uAnchor', 'four', 'rest', 'sun0', 'sun1', 'sun2', 'uSun', 'uDir', 'uTexel', 'uWeight', 'uGrid', 'uLevel', 'uReach', 'uOpen']);
+      this.coming!.check();
+      const p = this.coming!.p, u = uniforms(gl, p, ['uSize', 'uRow', 'uAnchor', 'four', 'rest', 'sun0', 'sun1', 'sun2', 'uSun', 'uDir', 'uTexel', 'uWeight', 'uGrid', 'uLevel', 'uReach', 'uOpen']);
       this.pass = { p, u };
       gl.useProgram(p);
       (['four', 'rest', 'sun0', 'sun1', 'sun2'] as const).forEach((n, i) => gl.uniform1i(u[n], i));
@@ -138,7 +141,9 @@ export class LocalLight {
     const dt = this.last ? Math.min(100, now - this.last) : 16, gl = this.gl;
     this.last = now;
     if (!this.enabled) return;
-    if (!this.layers) { this.waited++; if (!this.loading) void this.load(); return; }
+    this.coming ??= linked(gl, VS, FS, ['iPos', 'iDir']);
+    if (!this.layers && !this.loading) void this.load();
+    if (!this.layers || !(this.pass || this.coming.ready())) { this.waited++; return; }
     const s = sun.receivers;
     // Než má slunce první stav, zůstává globální světlo; pak se obojí otevře najednou.
     if (!s) { if (!this.open) this.waited++; return; }
