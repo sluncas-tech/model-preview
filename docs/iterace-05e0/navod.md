@@ -101,11 +101,39 @@ Jas 27, 60 Hz, 59,8 až 59,9 FPS, baterie 29 až 30 °C, všechny běhy platné.
 
 Rozdíl E4 − E3 je +0,24 ± 0,25 W. Ve všech třech dvojicích má stejný směr, 95% mez ale těsně nesplnil. Nejistota jednoho běhu byla 2,6 až 6,1 %, 60 s je tedy na hraně a pro celou řadu se používá 120 s.
 
-Celá řada trvá asi dvě hodiny:
+Celá řada trvá dvě až čtyři a půl hodiny podle toho, jak rychle telefon mezi běhy chladne:
 
 ```powershell
 npm run energie -- mereni --rezim vse --opakovani 3 --delka 120
 ```
+
+### Výsledek celé řady 2. 1. 2027
+
+Jas 27, 60 Hz, 8 režimů po 3 opakováních, 120 s na běh (E5 240 s). Všech 24 běhů je platných, bez chybějících vzorků a bez požadavků po síti. Řada trvala 4 h 20 min a vzala 26 % baterie. Náboj integrovaný z proudu se od čítače telefonu liší o 0,7 %.
+
+| Režim | Běhy (W) | Průměr | Energie na snímek | Vytížení GPU |
+|---|---|---|---|---|
+| E0 statický den | 1,03 / 0,94 / 0,94 | 0,97 ± 0,13 W | – | – |
+| E0N statická noc | 0,96 / 0,98 / 0,91 | 0,95 ± 0,09 W | – | – |
+| E1 den, pevné slunce | 1,69 / 1,75 / 1,75 | 1,73 ± 0,09 W | 28,9 mJ | 67 % |
+| E2 den, dynamické stíny | 1,84 / 1,73 / 1,78 | 1,78 ± 0,14 W | 29,8 mJ | 68 % |
+| E3 noc bez světel | 1,70 / 1,72 / 1,72 | 1,71 ± 0,04 W | 28,6 mJ | 69 % |
+| E4 noc se světly | 1,83 / 1,91 / 1,93 | 1,89 ± 0,13 W | 31,6 mJ | 75 % |
+| E5 celý den | 1,86 / 1,87 / 1,82 | 1,85 ± 0,06 W | 30,9 mJ | 71 % |
+| E6 jako E4, 30 FPS | 1,47 / 1,41 / 1,40 | 1,43 ± 0,09 W | 47,6 mJ | 65 % |
+
+| Rozdíl | Příkon | Závěr |
+|---|---|---|
+| E4 − E6, 60 místo 30 FPS | +0,47 ± 0,15 W | prokázaný |
+| E4 − E3, umělá světla | +0,18 ± 0,13 W | prokázaný, potvrzuje směr pilotu |
+| E2 − E1, dynamické stíny | +0,05 ± 0,17 W | neprokázaný, v jedné ze tří dvojic opačný |
+| E1 − E0, běžící renderer ve dne | +0,76 ± 0,16 W | prokázaný |
+| E4 − E0N, běžící renderer v noci | +0,94 ± 0,15 W | prokázaný |
+
+Režimy bez stropu držely 59,8 až 59,9 FPS, p95 16,8 ms. E6 držel 29,9 FPS. Vytížení GPU se mezi režimy nedá převést na příkon, protože nástroj nezaznamenává takt GPU.
+
+- **Varování „baterie nevychladla“** má 17 z 24 běhů. Řada začala s baterií na 26 °C a telefon se na 27 °C většinou nevrátil, takže pauzy trvaly celých 10 minut. Baterie byla po celou řadu mezi 26 a 29,7 °C, tepelný stav systému zůstal 0 a průměr všech režimů se mezi opakováními nezvýšil (1,55 / 1,54 / 1,53 W). Na závěry to vliv nemá.
+- **Nejistota jednoho běhu nad 5 %** zůstala u všech běhů E6 (6,5 až 11,4 %) a u dvou běhů E0N. Opakování se přesto shodují.
 
 ## 6. Režimy
 
