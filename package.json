@@ -9,6 +9,7 @@
     "preview": "vite preview",
     "bake": "node --experimental-strip-types --disable-warning=ExperimentalWarning tools/bake.mjs",
     "mapa": "node --experimental-strip-types --disable-warning=ExperimentalWarning tools/serve.mjs",
+    "energie": "node --experimental-strip-types --disable-warning=ExperimentalWarning tools/energie.mjs",
     "test": "node --experimental-strip-types --disable-warning=ExperimentalWarning --test tests/*.test.mjs"
   },
   "dependencies": {

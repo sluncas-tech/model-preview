@@ -12,7 +12,8 @@ import { Sunlight } from './sunlight.ts';
 import { PX_PER_M, budgetTiles, project, type Camera, type Manifest } from './grid.ts';
 import { Objects } from './objects.ts';
 import { Occluder } from './occluder.ts';
-import { ROUTE_SECONDS, environment, quantile, routeAt, runRoute, type FrameReport } from './route.ts';
+import { MODES, drive, hourAt, stand, talk, type Job, type Mode } from './energy.ts';
+import { ROUTE_SECONDS, environment, quantile, routeAt, runRoute, summarize, type FrameReport } from './route.ts';
 import { TileMap } from './tiles.ts';
 import { GpuTimer } from './timer.ts';
 import { LOADS, populate, type RouteData } from './traffic.ts';
@@ -582,6 +583,71 @@ $('save').onclick = () => {
   $('copied').textContent = 'Uloženo do stažených souborů';
 };
 
+// ── Měření energie ───────────────────────────────────────────
+/** Jeden běh: zahřátí cache, ustálení, měřený úsek a zpráva. Časy značek jsou v hodinách telefonu. */
+async function energyRun(job: Extract<Job, { akce: 'mer' }>, mode: Mode): Promise<void> {
+  const missing = { snimkuBezDat: 0, snimkuHrubsich: 0 };
+  const frame = (t: number, hour: number) => {
+    Object.assign(view, routeAt(t % ROUTE_SECONDS)); clock = t; sun!.hour = hour;
+    paint();
+    if (map!.last.missing) missing.snimkuBezDat++;
+    if (map!.last.coarse) missing.snimkuHrubsich++;
+  };
+  document.body.classList.remove('pauza');
+  document.body.classList.add('bare');
+  selection.preset(true);
+  illuminate(true);
+  sun!.shadows = true; sun!.hold = false; sun!.rate = 0; sun!.hour = mode.hour;
+  if (lamps) { lamps.on = mode.lamps; lamps.manual = null; }
+  configure(job.metoda, job.zatez);
+  // Průjezd se opakuje, dokud se něco stahuje ze sítě; obvykle jen při prvním běhu.
+  let network = 0;
+  const net = new PerformanceObserver((l) => { for (const e of l.getEntries()) if ((e as PerformanceResourceTiming).transferSize > 0) network++; });
+  net.observe({ type: 'resource' });
+  for (const hour of mode.warm) for (let k = 0, n = -1; k < 3 && n !== network; k++) { n = network; await drive(ROUTE_SECONDS, mode.fps, (t) => frame(t, hour)); }
+  Object.assign(view, mode.still ? { u: home[0], v: home[1], pxm: 10.3 } : routeAt(0)); clock = 0; sun!.hour = mode.hour;
+  daylight();
+  await settled();
+  // Umělá světla dobíhají samostatně; bez nich by začátek měřil nahrávání.
+  for (const until = performance.now() + 10_000; lamps?.busy && performance.now() < until;) await settled();
+  await new Promise((q) => setTimeout(q, 3000));
+  sun!.rate = mode.rate;
+  Object.assign(missing, { snimkuBezDat: 0, snimkuHrubsich: 0 });
+  let hidden = document.hidden;
+  const watch = () => { hidden ||= document.hidden; }, before = traffic(), awake = !!lock && !lock.released;
+  // Dlaždice vyřazené z paměti se berou z cache prohlížeče; přes síť nemá jít nic.
+  network = 0;
+  document.addEventListener('visibilitychange', watch);
+  const r = mode.still ? await stand(job.delka) : await drive(job.delka, mode.fps, (t) => frame(t, hourAt(mode, t)));
+  document.removeEventListener('visibilitychange', watch);
+  net.disconnect();
+  sun!.rate = 0;
+  const after = traffic();
+  document.body.classList.add('pauza');
+  await talk('zprava', { beh: job.beh, rezim: mode.id, start: r.start, stop: r.stop, sada: m.id, metoda: method, chodcu: load[0], vozidel: load[1], vybrano: codeOf(selection.target), domuVRodinach: selection.marks.family.size, denOd: mode.hour, hodinDneZaSekundu: mode.rate, stropFps: mode.fps, snimku: r.work.length, snimky: r.intervals.length ? summarize(r.intervals, r.work) : null, ...missing, pozadavku: after.n - before.n, MB: round(mb(after.b - before.b), 3), pozadavkuPoSiti: network, preruseno: hidden, displejDrzen: awake, platno: `${w} × ${h}`, prostredi: environment(painter.gl) });
+}
+let lock: WakeLockSentinel | null = null;
+/** Stránku řídí nástroj na počítači (npm run energie): vydává úkoly a sbírá zprávy. */
+async function energy(): Promise<void> {
+  testing = true;
+  const say = (v: string) => { document.body.classList.remove('bare'); document.body.classList.add('pauza'); $('status').textContent = v; };
+  if (!sun || !lamps || !occluder) throw new Error('Měření energie potřebuje sadu s denním cyklem a umělým osvětlením.');
+  const hold = async () => { try { if (!document.hidden) lock = await navigator.wakeLock.request('screen'); } catch { lock = null; } };
+  await hold();
+  document.addEventListener('visibilitychange', () => void hold());
+  for (;;) {
+    const job = (await talk('ukol')) as Job;
+    if (job.akce === 'mer') {
+      const mode = MODES.find((q) => q.id === job.rezim);
+      try { if (!mode) throw new Error(`Neznámý režim ${job.rezim}`); await energyRun(job, mode); } catch (e) { await talk('zprava', { beh: job.beh, rezim: job.rezim, chyba: e instanceof Error ? e.message : String(e) }); }
+      continue;
+    }
+    say(job.text);
+    if (job.akce === 'konec') { await lock?.release(); return; }
+    await new Promise((q) => setTimeout(q, 3000));
+  }
+}
+
 // ── Start ────────────────────────────────────────────────────
 async function begin(): Promise<void> {
   const list = await fetch('sady/index.json', { cache: 'no-cache' });
@@ -626,7 +692,8 @@ async function begin(): Promise<void> {
   if (occluder) configure(method, load); else { method = '0'; load = LOADS[0]!; }
   selection.open(m);
   resize();
-  if (stage) await test(stage);
+  if (params.has('energie')) await energy();
+  else if (stage) await test(stage);
 }
 Object.assign(window, { mapa: {
   set(u: number, v: number, pxm: number) { Object.assign(view, { u, v, pxm }); paint(); },

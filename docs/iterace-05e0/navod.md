@@ -1,0 +1,139 @@
+# Měření energie na Redmi Note 13 Pro: návod a meze
+
+Měří se odběr celého telefonu: displej, procesor, GPU, paměť i Wi-Fi. Samostatný příkon GPU telefon neposkytuje.
+
+## 1. Co telefon umí
+
+Ověřeno 2. 1. 2027 čtením přes USB na připojeném Redmi (2312DRA50G, Android 16, HyperOS 3), bez rootu a bez změny nastavení.
+
+| Veličina | Zdroj | Zjištění |
+|---|---|---|
+| Proud baterie | `cmd battery get -f current_now` | ano, v µA, nová hodnota asi po 1 s |
+| Průměrný proud | `cmd battery get current_average` | vrací stále 0, nepoužívá se |
+| Napětí | `dumpsys battery` | ano, v mV |
+| Čítač náboje | `dumpsys battery`, Charge counter | ano, ale v mAh místo obvyklých µAh; mění se po 1 až 4 mAh |
+| Čítač energie | – | shell ho nenabízí |
+| Teplota baterie, stav nabíjení | `dumpsys battery` | ano |
+| Tepelný stav | `dumpsys thermalservice` | ano |
+| Teplota GPU | teplotní zóny `gpuss-0`, `gpuss-1` | ano |
+| Vytížení GPU | `kgsl-3d0/gpubusy` | ano, v procentech času; není to příkon |
+| `/sys/class/power_supply` | – | přístup odepřen, neobchází se |
+| Měřiče větví napájení | `dumpsys powerstats` | prázdné |
+
+**Znaménko je opačné, než uvádí dokumentace Androidu:** kladný proud je vybíjení, záporný nabíjení. Nástroj se na to nespoléhá a určí znaménko z doby, kdy je telefon odpojený. Jednotky pozná podle velikosti čísel.
+
+**Vysvětlení poklesu baterie při USB:** port dává telefonu nejvýš 500 mA. Při zátěži čítač náboje klesal i s připojeným kabelem, telefon tedy bral víc, než dostával.
+
+Proud i napětí jsou k dispozici, pomocná aplikace pro Android proto není potřeba.
+
+## 2. Připojení přes Wi-Fi
+
+Počítač i telefon musí být ve stejné síti. Příkaz `adb` je na počítači dostupný, nainstaloval se se scrcpy. Jinde stačí Android Platform Tools.
+
+1. V telefonu: Nastavení → Další nastavení → Možnosti pro vývojáře → Bezdrátové ladění → zapnout. Názvy se mohou podle verze HyperOS mírně lišit.
+2. Tamtéž „Spárovat zařízení pomocí párovacího kódu“. Telefon ukáže adresu s portem a šestimístný kód. Na počítači zadejte tuto adresu a potom kód:
+
+   ```powershell
+   adb pair ADRESA:PORT_PAROVANI
+   ```
+
+3. Zavřete okno s kódem. Na obrazovce Bezdrátové ladění je jiná adresa s jiným portem. Tu použijte pro připojení:
+
+   ```powershell
+   adb connect ADRESA:PORT
+   ```
+
+4. Odpojte USB a zkontrolujte, že v seznamu zůstal telefon s adresou a stavem `device`:
+
+   ```powershell
+   adb devices -l
+   ```
+
+Párování stačí jednou. Port pro připojení se mění po každém zapnutí bezdrátového ladění. Po měření ladění vypněte.
+
+## 3. Diagnostika
+
+S odpojeným USB a rozsvíceným displejem:
+
+```powershell
+npm run energie -- diagnostika
+```
+
+Trvá 40 s. Vypíše, co se čte, v jakých jednotkách a jak často se to mění. Na konci má být „Telemetrie stačí. Vybíjení má kladné znaménko.“
+
+## 4. Příprava telefonu
+
+- Obnovovací frekvence pevně 60 Hz, automatický jas vypnutý, jas nastavený a dál neměněný.
+- Úsporný režim vypnutý, ostatní aplikace zavřené, telefon na stole mimo slunce a bez krytu.
+- Baterie mezi 40 a 80 %, odpojené USB i nabíječka.
+- Displej odemčený. Během měření se telefonu nedotýkejte.
+
+Nabíjení, automatický jas a úsporný režim nástroj kontroluje a bez nápravy měření nezačne. Nastavení telefonu sám nemění.
+
+## 5. Pilot
+
+Připravte sestavení a spusťte dva režimy po třech opakováních, 20 až 30 minut:
+
+```powershell
+npm run build
+```
+
+```powershell
+npm run energie -- mereni --rezim E3,E4 --opakovani 3
+```
+
+V Chrome na telefonu se otevře stránka sama. Mezi běhy je displej černý a telefon chladne nejméně 2 minuty a než se baterie vrátí na výchozí teplotu s tolerancí 1 °C, nejdéle 10 minut.
+
+Pilot rozhodne, jestli 60 s stačí:
+
+- nejistota běhu do 5 %: stačí,
+- nad 5 %: nástroj sám napíše doporučenou délku, zadá se jako `--delka 180`,
+- opakování téhož režimu se liší víc než nejistota jednotlivých běhů: pomůže víc opakování nebo delší pauza, ne delší běh.
+
+Celá řada po úspěšném pilotu trvá nejméně hodinu a půl:
+
+```powershell
+npm run energie -- mereni --rezim vse --opakovani 3
+```
+
+## 6. Režimy
+
+Vždy `collina-1934`, 100 chodců a 30 vozidel, vybraný dům a rodiny, metoda B (jinak `--metoda A`), stejná 28s trasa dokola. Před každým během se trasa projede naprázdno kvůli cache a zahřátí.
+
+| Režim | Obsah | Délka |
+|---|---|---|
+| E0 | statický denní obraz, smyčka stojí | 60 s |
+| E0N | statický noční obraz se světly, smyčka stojí | 60 s |
+| E1 | den, slunce stojí v 15.30 | 60 s |
+| E2 | den 10.30 až 16.30, dynamické stíny, 0,1 h dne za sekundu (den za 4 minuty) | 60 s |
+| E3 | noc 22.00 bez umělých světel | 60 s |
+| E4 | noc 22.00, všechna světla | 60 s |
+| E5 | celý den od 5.00, stejná rychlost jako E2 | 240 s |
+| E6 | jako E4, nejvýš 30 FPS; jen zkušební přepínač | 60 s |
+
+Při jiné délce se úsek E2 po 60 s vrací na 10.30. Skok stojí jeden přepočet stínů navíc.
+
+## 7. Jak výsledek číst
+
+- **Příkon** je vybíjecí proud × napětí, integrovaný podle skutečných časů vzorků. Začátek a konec úseku hlásí stránka v hodinách telefonu, stejné hodiny čte i vzorkování.
+- **Porovnávejte rozdíly:** E2 − E1 dynamické stíny, E4 − E3 umělá světla, E4 − E6 šedesát místo třiceti snímků. Nástroj je vypíše a řekne, zda jsou větší než nejistota.
+- **Displej:** AMOLED bere podle obrazu. E4 − E3 proto obsahuje i jasnější obraz. E0 − E0N ukazuje hlavně vliv displeje mezi dnem a nocí; při jiném pohledu než na trase je to jen odhad.
+- **Nejistota** je statistická, 95 %. Při třech a více opakováních vychází z jejich rozptylu. Přesnost samotného čidla výrobce neuvádí, absolutní watty proto berte jako orientační.
+- **Čítač náboje** je nezávislá kontrola. Za minutu se ale změní jen o několik mAh a skáče po 1 až 4 mAh, takže má smysl až u delších běhů, hlavně E5.
+- **Nabíjení:** při napájení zůstane příkon prázdný a uvede se jen čistý proud baterie.
+- **Výpadky** se nedopočítávají. Pod 90 % pokrytí úseku je příkon prázdný. Co telefon neposkytl, je v protokolu `null`.
+- **Teplota baterie** není teplota GPU. Ta je v protokolu zvlášť, z vlastního čidla.
+- **Režie:** vzorkování po 1 s zabralo na telefonu asi 8 % jednoho jádra a běží i Wi-Fi. Je ve všech režimech stejná, rozdíly tedy neovlivní, absolutní hodnoty mírně zvyšuje.
+
+Protokoly se syrovými vzorky se ukládají do `C:\dev\model-preview-podklady\iterace-05e0`. Starší protokol znovu vyhodnotí:
+
+```powershell
+npm run energie -- prepocet --soubor CESTA.json
+```
+
+## 8. Když něco nejde
+
+- **Stránka se neotevře:** otevřete v Chrome na telefonu adresu, kterou nástroj vypsal. Začíná `localhost`, vede tunelem ADB. Jen na ní smí prohlížeč držet rozsvícený displej.
+- **Více zařízení:** přidejte `--zarizeni` a označení z `adb devices`.
+- **Krátký výpadek Wi-Fi:** vzorkování se obnoví samo, mezera je v protokolu. Když se ztratí celé připojení, zopakujte `adb connect` a měření.
+- **Zkouška bez odpojení USB:** `--presto` projde celý postup, příkon ale zůstane prázdný.

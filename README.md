@@ -357,6 +357,20 @@ Parametry adresy: `svetla=0`, `skupiny=1,0.5,0,0,0,0` (pět skupin a neon). 3D r
 
 Nabídka „Testy“, položka „Umělé osvětlení“: deset běhů na stejné trase s vybraným domem a rodinami. Srovnává plnou noc a večer za minutu se světly a bez nich. Výsledek zvlášť uvádí snímky s nahráním dlaždice, snímky při rozsvěcování, přenos a paměť. Ostatní testy běží bez umělých světel, aby šly porovnat se staršími iteracemi.
 
+## Měření energie na telefonu (iterace 05E0)
+
+Nástroj na počítači čte přes ADB proud a napětí baterie a zároveň řídí zkušební režimy ve 2D prohlížeči. Vychází z něj příkon celého telefonu, energie na snímek a rozdíly mezi režimy i s nejistotou. Renderer ani stíny se nemění.
+
+```
+npm run energie -- diagnostika                            # co telefon umí změřit, 40 s
+npm run build
+npm run energie -- mereni --rezim E3,E4 --opakovani 3     # pilot
+```
+
+Připojení telefonu přes Wi-Fi, podmínky měření, popis režimů E0 až E6 a meze výsledků jsou v [návodu](docs/iterace-05e0/navod.md).
+
+Kód: režimy v `src/mapa/energy.ts`, výpočty v `src/energyMath.ts`, spojení s telefonem v `tools/adb.mjs`, průběh v `tools/energie.mjs`.
+
 ## Známá omezení
 
 - Schéma obou čtvrtí je pevné. Seed mění rozměry, tvar os a parcely, ne počet a propojení ulic.

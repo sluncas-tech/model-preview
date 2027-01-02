@@ -44,6 +44,10 @@ button:disabled, select:disabled { opacity: 0.5; cursor: default; }
 #families button { width: 40px; padding: 0; background: var(--family, linear-gradient(to top right, #0000 48%, var(--accent) 48% 52%, #0000 52%)); }
 #families button[aria-pressed="true"] { border-color: var(--ink); box-shadow: 0 0 0 2px var(--paper) inset, 0 0 0 1px var(--ink); }
 body.bare #bar, body.bare #status, body.bare #dock, body.bare #result { display: none; }
+/* Mezi běhy měření energie: tmavá obrazovka méně hřeje. */
+body.pauza { background: #000 !important; }
+body.pauza canvas { visibility: hidden; }
+body.pauza #bar, body.pauza #dock, body.pauza #result { display: none; }
 [hidden] { display: none !important; }
 /* Na úzkém displeji má lišta víc řádků. Panely se posouvají pod ní a nezakryjí ji. */
 @media (max-width: 1000px) { #dock { max-height: calc(100dvh - 170px); } }
