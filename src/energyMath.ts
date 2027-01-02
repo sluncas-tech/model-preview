@@ -155,6 +155,22 @@ export function evaluate(rec: Recording, a: number, b: number, frames = 0): Resu
   };
 }
 
+/**
+ * Nezávislá kontrola za celé měření. Čítač na Redmi stojí i několik minut a pak skočí o desítky mAh,
+ * platný je proto jen v okamžiku skoku: porovnává se náboj mezi prvním a posledním skokem.
+ */
+export function chargeCheck(rec: Recording): { minut: number; citacMAh: number; integrovanyMAh: number; rozdilPct: number } | null {
+  const S = rec.states.filter((s) => s.counter !== null && s.counter > 0), jumps = S.filter((s, i) => i > 0 && s.counter !== S[i - 1]!.counter), a = jumps[0], b = jumps[jumps.length - 1];
+  if (jumps.length < 3 || rec.states.some((s) => s.simulated || charging(s))) return null;
+  const known = rec.samples.filter((s): s is Sample & { current: number } => s.current !== null), unit = currentUnit(known.map((s) => s.current)), sign = dischargeSign(known.map((s) => s.current));
+  const drop = (a!.counter! - b!.counter!) * (counterUnit(S.map((s) => s.counter!)) === 'uAh' ? 1e-3 : 1), length = b!.t - a!.t;
+  if (!unit || !sign || drop <= 0) return null;
+  const flow = integrate(known.map((s) => [s.t, s.current * sign * (unit === 'mA' ? 1 : 1e-3)]), a!.t, b!.t, 3.5 * rec.interval);
+  if (flow.covered < 0.9 * length) return null;
+  const charge = ((flow.sum / flow.covered) * length) / 3600;
+  return { minut: cut(length / 60, 1)!, citacMAh: cut(drop, 1)!, integrovanyMAh: cut(charge, 1)!, rozdilPct: cut((100 * (charge - drop)) / drop, 1)! };
+}
+
 /** Doba, za kterou by statistická nejistota klesla na `target` procent; klesá s odmocninou délky. */
 export const neededSeconds = (seconds: number, pct: number, target = 5): number => (pct <= target ? seconds : Math.ceil((seconds * (pct / target) ** 2) / 60) * 60);
 /** Koeficienty Studentova rozdělení pro 95 % a malý počet opakování. */

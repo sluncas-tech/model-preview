@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { Reader, counterUnit, currentUnit, difference, dischargeSign, evaluate, group, integrate, margin, neededSeconds, parseBattery, toMonotonic, updatePeriod } from '../src/energyMath.ts';
+import { Reader, chargeCheck, counterUnit, currentUnit, difference, dischargeSign, evaluate, group, integrate, margin, neededSeconds, parseBattery, toMonotonic, updatePeriod } from '../src/energyMath.ts';
 import { MODES, due, hourAt } from '../src/mapa/energy.ts';
 import { GROUPS, soon } from '../src/mapa/lamps.ts';
 import { SUNRISE, SUNSET } from '../src/mapa/sun.ts';
@@ -95,4 +95,12 @@ test('výběr telefonu: týž telefon uvedený dvakrát se pozná, dva různé n
   const choose = async (ids) => { process.env.FAKE_IDS = ids; try { return (await new Adb('tests/fake-adb.mjs').choose('')).serial; } finally { delete process.env.FAKE_IDS; } };
   assert.equal(await choose('abc,abc'), '192.0.2.1:5555'); assert.equal(await choose(''), '192.0.2.1:5555');
   await assert.rejects(choose('abc,def'), /Vyberte zařízení/);
+});
+test('kontrola nábojem: hrubé skoky čítače se porovnají jen mezi skoky', () => {
+  // 500 mA po 20 min; čítač se obnoví jednou za 250 s, mezitím stojí.
+  const states = Array.from({ length: 241 }, (_, i) => state(i * 5, { counter: Math.round(3000 - (Math.floor((i * 5) / 250) * 250 * 500) / 3600) })), samples = Array.from({ length: 1201 }, (_, t) => ({ t, current: 500_000, vbat: null, gpuC: null, gpuBusy: null }));
+  const r = chargeCheck({ interval: 1, samples, states });
+  near(r.integrovanyMAh, 104.2, 0.1); near(r.rozdilPct, 0, 1);
+  assert.equal(chargeCheck({ interval: 1, samples, states: states.slice(0, 60) }), null);
+  assert.equal(chargeCheck({ interval: 1, samples, states: states.map((s, i) => (i === 9 ? { ...s, powered: ['USB'] } : s)) }), null);
 });

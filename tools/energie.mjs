@@ -1,7 +1,7 @@
 // Měření energetické náročnosti na telefonu (iterace 05E0): npm run energie -- diagnostika | mereni | prepocet
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
-import { charging, counterUnit, currentUnit, difference, dischargeSign, evaluate, group, neededSeconds, toMonotonic, updatePeriod } from '../src/energyMath.ts';
+import { chargeCheck, charging, counterUnit, currentUnit, difference, dischargeSign, evaluate, group, neededSeconds, toMonotonic, updatePeriod } from '../src/energyMath.ts';
 import { MODES } from '../src/mapa/energy.ts';
 import { Adb, Sampler, phoneState } from './adb.mjs';
 import { ROOT, SETS, listen, option } from './server.mjs';
@@ -78,7 +78,7 @@ const line = (b) => {
   const v = b.vysledek, f = b.zprava?.snimky;
   if (!v) return `${b.rezim} č. ${b.opakovani}: ${b.chyba}`;
   return [`${b.rezim} č. ${b.opakovani}: ${v.prikonW === null ? `příkon neurčen (${v.duvody.join('; ')})` : `${fmt(v.prikonW, 2)} W ± ${fmt(v.nejistotaPct)} %, ${fmt(v.energieJ)} J = ${fmt(v.energieMWh)} mWh za ${fmt(v.delkaS)} s${v.mJNaSnimek ? `, ${fmt(v.mJNaSnimek)} mJ na snímek` : ''}`}`,
-    `   ${f ? `${fmt(f.fps)} FPS, p95 ${fmt(f.p95)} ms; ` : ''}baterie ${fmt(v.teplotaBaterieC.zacatek)} → ${fmt(v.teplotaBaterieC.konec)} °C, max ${fmt(v.teplotaBaterieC.max)}; vzorků ${v.vzorku}, chybí ${v.chybiVzorku}; náboj ${fmt(v.naboj.integrovanyMAh)} mAh, podle čítače ${fmt(v.naboj.citacMAh)}${v.gpu.vytizeniPct !== null ? `; GPU vytížená na ${fmt(v.gpu.vytizeniPct, 0)} %` : ''}`,
+    `   ${f ? `${fmt(f.fps)} FPS, p95 ${fmt(f.p95)} ms; ` : ''}baterie ${fmt(v.teplotaBaterieC.zacatek)} → ${fmt(v.teplotaBaterieC.konec)} °C, max ${fmt(v.teplotaBaterieC.max)}; vzorků ${v.vzorku}, chybí ${v.chybiVzorku}; náboj ${fmt(v.naboj.integrovanyMAh)} mAh${v.gpu.vytizeniPct !== null ? `; GPU vytížená na ${fmt(v.gpu.vytizeniPct, 0)} %` : ''}`,
     ...b.varovani.map((w) => `   Pozor: ${w}`)].join('\n');
 };
 function judge(mode, run) {
@@ -91,9 +91,6 @@ function judge(mode, run) {
   if (run.telefonPo.tepelnyStav > 0) out.push('telefon omezoval výkon kvůli teplotě');
   if (run.teplejsi) out.push('baterie před během nevychladla na výchozí teplotu');
   if (v.nejistotaPct > 5 && !mode.fixed) out.push(`nejistota je nad 5 %, doporučená délka je ${neededSeconds(v.delkaS, v.nejistotaPct)} s`);
-  // Krok čítače je v krátkém běhu velká část náboje, proto se rozdíl hlásí jen nad jeho rozlišení.
-  const n = v.naboj;
-  if (n.citacMAh !== null && n.integrovanyMAh !== null && Math.abs(n.integrovanyMAh - n.citacMAh) > Math.max(2 * (n.krokCitaceMAh ?? 1), 0.2 * n.integrovanyMAh)) out.push('proud a čítač náboje se rozcházejí víc než o rozlišení čítače');
   return out;
 }
 const PAIRS = [['E1', 'E2', 'dynamické stíny'], ['E3', 'E4', 'umělá světla'], ['E6', 'E4', '60 místo 30 FPS'], ['E0', 'E1', 'běžící renderer ve dne, jiný obraz'], ['E0N', 'E4', 'běžící renderer v noci, jiný obraz'], ['E0N', 'E0', 'denní místo nočního obrazu, hlavně displej']];
@@ -102,11 +99,12 @@ function summary(runs) {
   const diffs = PAIRS.flatMap(([a, b, co]) => (by(a) && by(b) ? [{ od: a, k: b, co, ...difference(by(a), by(b)) }] : []));
   return { skupiny: groups, rozdily: diffs };
 }
-function report(runs) {
+function report(runs, check) {
   const s = summary(runs);
   const text = [];
   if (s.skupiny.length) text.push('Průměry (celý telefon včetně displeje a Wi-Fi):', ...s.skupiny.map((g) => `  ${g.rezim.padEnd(4)} ${fmt(g.prikonW, 2)} ± ${fmt(g.plusMinusW, 2)} W, ${g.behu}×${g.zOpakovani ? '' : ' (jen kolísání uvnitř běhu, pro závěr opakujte aspoň 3×)'}`));
   if (s.rozdily.length) text.push('Rozdíly:', ...s.rozdily.map((d) => `  ${d.k} − ${d.od}: ${d.W >= 0 ? '+' : '−'}${fmt(Math.abs(d.W), 2)} ± ${fmt(d.plusMinusW, 2)} W, ${d.co}; ${d.clear ? 'větší než nejistota' : 'v mezích nejistoty, nelze rozlišit'}`));
+  text.push(check ? `Kontrola čítačem náboje za ${fmt(check.minut, 0)} min: z proudu ${fmt(check.integrovanyMAh, 0)} mAh, čítač ${fmt(check.citacMAh, 0)} mAh, rozdíl ${fmt(check.rozdilPct, 0)} %.` : 'Kontrola čítačem náboje: málo změn čítače, nebo ji protokol neobsahuje.');
   text.push('Nejistota je statistická. Přesnost čidla proudu není známá a samostatný příkon GPU telefon neměří.');
   return { ...s, text: text.join('\n') };
 }
@@ -188,8 +186,8 @@ async function measure() {
   }
   job = { akce: 'konec', text: 'Hotovo. Stránku můžete zavřít.' };
   await wait(4);
-  const end = report(runs);
-  const path = save(file, { ...head, obnovenychSpojeni: sampler.restarts, souhrn: { skupiny: end.skupiny, rozdily: end.rozdily }, behy: runs });
+  const check = chargeCheck(sampler.recording), end = report(runs, check);
+  const path = save(file, { ...head, obnovenychSpojeni: sampler.restarts, souhrn: { skupiny: end.skupiny, rozdily: end.rozdily }, kontrolaNaboje: check, behy: runs });
   console.log(`\n${'─'.repeat(60)}\n${end.text}\n\nProtokol: ${path}`);
   if (runs.length < plan.length || runs.some((b) => b.chyba)) process.exitCode = 1;
 }
@@ -199,7 +197,7 @@ function recompute() {
   const d = JSON.parse(readFileSync(p, 'utf8'));
   if (d.druh !== 'mereni') fail('Soubor není protokol měření.');
   for (const b of d.behy) if (b.zaznam) { b.vysledek = evaluate(b.zaznam, b.usek.od, b.usek.do, b.zprava.snimku); b.varovani = judge(MODES.find((m) => m.id === b.rezim), b); }
-  console.log([...d.behy.map(line), '', report(d.behy).text].join('\n'));
+  console.log([...d.behy.map(line), '', report(d.behy, d.kontrolaNaboje).text].join('\n'));
 }
 try {
   if (command === 'diagnostika') await diagnose();

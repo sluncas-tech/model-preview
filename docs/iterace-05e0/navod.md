@@ -11,7 +11,7 @@ Ověřeno 2. 1. 2027 čtením přes USB na připojeném Redmi (2312DRA50G, Andro
 | Proud baterie | `cmd battery get -f current_now` | ano, v µA, nová hodnota asi po 1 s |
 | Průměrný proud | `cmd battery get current_average` | vrací stále 0, nepoužívá se |
 | Napětí | `dumpsys battery` | ano, v mV |
-| Čítač náboje | `dumpsys battery`, Charge counter | ano, ale v mAh místo obvyklých µAh; mění se po 1 až 4 mAh |
+| Čítač náboje | `dumpsys battery`, Charge counter | ano, ale v mAh místo obvyklých µAh; při měření stojí i několik minut a pak skočí o desítky mAh |
 | Čítač energie | – | shell ho nenabízí |
 | Teplota baterie, stav nabíjení | `dumpsys battery` | ano |
 | Tepelný stav | `dumpsys thermalservice` | ano |
@@ -90,10 +90,21 @@ Pilot rozhodne, jestli 60 s stačí:
 - nad 5 %: nástroj sám napíše doporučenou délku, zadá se jako `--delka 180`,
 - opakování téhož režimu se liší víc než nejistota jednotlivých běhů: pomůže víc opakování nebo delší pauza, ne delší běh.
 
-Celá řada po úspěšném pilotu trvá nejméně hodinu a půl:
+### Výsledek pilotu 2. 1. 2027
+
+Jas 27, 60 Hz, 59,8 až 59,9 FPS, baterie 29 až 30 °C, všechny běhy platné.
+
+| Režim | Běhy (W) | Průměr | Energie na snímek | Vytížení GPU |
+|---|---|---|---|---|
+| E3 noc bez světel | 1,67 / 1,72 / 1,63 | 1,68 ± 0,11 W | 28,0 mJ | 67 % |
+| E4 noc se světly | 1,85 / 1,87 / 2,02 | 1,91 ± 0,23 W | 32,0 mJ | 75 % |
+
+Rozdíl E4 − E3 je +0,24 ± 0,25 W. Ve všech třech dvojicích má stejný směr, 95% mez ale těsně nesplnil. Nejistota jednoho běhu byla 2,6 až 6,1 %, 60 s je tedy na hraně a pro celou řadu se používá 120 s.
+
+Celá řada trvá asi dvě hodiny:
 
 ```powershell
-npm run energie -- mereni --rezim vse --opakovani 3
+npm run energie -- mereni --rezim vse --opakovani 3 --delka 120
 ```
 
 ## 6. Režimy
@@ -119,7 +130,7 @@ Při jiné délce se úsek E2 po 60 s vrací na 10.30. Skok stojí jeden přepo�
 - **Porovnávejte rozdíly:** E2 − E1 dynamické stíny, E4 − E3 umělá světla, E4 − E6 šedesát místo třiceti snímků. Nástroj je vypíše a řekne, zda jsou větší než nejistota.
 - **Displej:** AMOLED bere podle obrazu. E4 − E3 proto obsahuje i jasnější obraz. E0 − E0N ukazuje hlavně vliv displeje mezi dnem a nocí; při jiném pohledu než na trase je to jen odhad.
 - **Nejistota** je statistická, 95 %. Při třech a více opakováních vychází z jejich rozptylu. Přesnost samotného čidla výrobce neuvádí, absolutní watty proto berte jako orientační.
-- **Čítač náboje** je nezávislá kontrola. Za minutu se ale změní jen o několik mAh a skáče po 1 až 4 mAh, takže má smysl až u delších běhů, hlavně E5.
+- **Čítač náboje** je nezávislá kontrola. Pro jednotlivý běh je moc hrubý, nástroj ho proto porovná s proudem až za celé měření včetně pauz.
 - **Nabíjení:** při napájení zůstane příkon prázdný a uvede se jen čistý proud baterie.
 - **Výpadky** se nedopočítávají. Pod 90 % pokrytí úseku je příkon prázdný. Co telefon neposkytl, je v protokolu `null`.
 - **Teplota baterie** není teplota GPU. Ta je v protokolu zvlášť, z vlastního čidla.
