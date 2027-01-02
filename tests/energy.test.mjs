@@ -4,7 +4,7 @@ import { Reader, counterUnit, currentUnit, difference, dischargeSign, evaluate, 
 import { MODES, due, hourAt } from '../src/mapa/energy.ts';
 import { GROUPS, soon } from '../src/mapa/lamps.ts';
 import { SUNRISE, SUNSET } from '../src/mapa/sun.ts';
-import { samplerScript } from '../tools/adb.mjs';
+import { Adb, samplerScript } from '../tools/adb.mjs';
 
 const near = (a, b, e = 1e-6) => assert.ok(a !== null && Math.abs(a - b) <= e, `${a} ≠ ${b}`);
 const state = (t, o = {}) => ({ t, epoch: 1.8e12 + t * 1000, voltage: 4000, counter: 3000, temperature: 30, level: 80, status: 3, powered: [], simulated: false, cpu: t * 0.05, ...o });
@@ -90,4 +90,9 @@ test('režimy: E2 zůstane ve dne a bez světel, noc má všechna světla, strop
 test('vzorkování na telefonu jen čte', () => {
   const s = samplerScript(1, 5);
   assert.ok(!/battery (set|unplug|reset)|settings put|\bsu\b|setprop|dumpsys battery [a-z]/.test(s)); assert.match(s, /sleep 0\.87/);
+});
+test('výběr telefonu: týž telefon uvedený dvakrát se pozná, dva různé ne', async () => {
+  const choose = async (ids) => { process.env.FAKE_IDS = ids; try { return (await new Adb('tests/fake-adb.mjs').choose('')).serial; } finally { delete process.env.FAKE_IDS; } };
+  assert.equal(await choose('abc,abc'), '192.0.2.1:5555'); assert.equal(await choose(''), '192.0.2.1:5555');
+  await assert.rejects(choose('abc,def'), /Vyberte zařízení/);
 });

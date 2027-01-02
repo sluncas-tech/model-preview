@@ -29,9 +29,14 @@ export class Adb {
       return { serial, state, model: /model:(\S+)/.exec(q)?.[1] ?? '', wifi: /:\d+$|_adb-tls-connect/.test(serial ?? '') };
     }).filter((d) => d.serial);
   }
-  /** Zvolené zařízení, jinak jediné připojené; z více má přednost jediné přes Wi-Fi. */
+  /**
+   * Zvolené zařízení, jinak jediné připojené; z více má přednost jediné přes Wi-Fi.
+   * Po `adb connect` bývá tentýž telefon v seznamu dvakrát: pod adresou a pod jménem, které adb našlo samo.
+   */
   async choose(wanted) {
-    const all = await this.devices(), on = all.filter((d) => d.state === 'device'), wifi = on.filter((d) => d.wifi);
+    const all = await this.devices(), on = all.filter((d) => d.state === 'device'), air = on.filter((d) => d.wifi);
+    const ids = !wanted && air.length > 1 ? await Promise.all(air.map((d) => this.run(['-s', d.serial, 'shell', 'getprop ro.serialno'], { soft: true, timeout: 8000 }).then((v) => v.trim()))) : [];
+    const same = ids.length > 0 && ids[0] !== '' && ids.every((v) => v === ids[0]), wifi = same ? [air.find((d) => /:\d+$/.test(d.serial)) ?? air[0]] : air;
     const list = all.map((d) => `  ${d.serial}  ${d.model}  ${d.wifi ? 'Wi-Fi' : 'USB'}  ${d.state}`).join('\n');
     const d = wanted ? on.find((q) => q.serial === wanted) : on.length === 1 ? on[0] : wifi.length === 1 ? wifi[0] : null;
     if (!d) throw new Error(!all.length ? 'Žádné zařízení. Spárujte a připojte telefon podle README, kapitola „Měření energie“.' : `Vyberte zařízení přes --zarizeni:\n${list}${all.some((q) => q.state === 'unauthorized') ? '\nStav unauthorized: potvrďte ladění na displeji telefonu.' : ''}`);

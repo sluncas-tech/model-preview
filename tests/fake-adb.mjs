@@ -1,7 +1,9 @@
 // Náhrada adb pro zkoušky: telefon, který se vybíjí přesně 700 mA při 3,8 V. Hodnoty jsou vymyšlené, do měření nepatří.
 const a = process.argv.slice(2).join(' '), up = () => (Date.now() / 1000 - 1.79e9).toFixed(2), usb = process.env.FAKE_USB === '1';
 const battery = () => `Current Battery Service state:\n  AC powered: false\n  USB powered: ${usb}\n  Wireless powered: false\n  Dock powered: false\n  Max charging current: 0\n  Charge counter: ${Math.round(4000 - ((Date.now() / 1000) % 10000) * (700 / 3600))}\n  status: ${usb ? 2 : 3}\n  level: 80\n  voltage: 3800\n  temperature: 281\n`;
-if (a.startsWith('devices')) console.log('List of devices attached\n192.0.2.1:5555 device product:fake model:Zkusebni_telefon transport_id:1');
+const twins = (process.env.FAKE_IDS ?? '').split(',').filter(Boolean), names = ['adb-fake-1._adb-tls-connect._tcp', '192.0.2.1:5555'];
+if (a.startsWith('devices')) console.log(['List of devices attached', ...(twins.length ? names : names.slice(1)).map((n, i) => `${n} device product:fake model:Zkusebni_telefon transport_id:${i + 1}`)].join('\n'));
+else if (a.includes('ro.serialno')) console.log(twins[names.findIndex((n) => a.includes(n))] ?? '');
 else if (a.includes('while [')) {
   const every = Number(/k%(\d+)/.exec(a)[1]), pause = Number(/sleep ([\d.]+)/.exec(a)[1]);
   let k = 0;

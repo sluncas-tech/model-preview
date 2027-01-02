@@ -43,7 +43,7 @@ Počítač i telefon musí být ve stejné síti. Příkaz `adb` je na počíta�
    adb connect ADRESA:PORT
    ```
 
-4. Odpojte USB a zkontrolujte, že v seznamu zůstal telefon s adresou a stavem `device`:
+4. Odpojte USB a zkontrolujte, že v seznamu zůstal telefon s adresou a stavem `device`. Týž telefon tam může být dvakrát, nástroj to pozná:
 
    ```powershell
    adb devices -l
@@ -134,6 +134,6 @@ npm run energie -- prepocet --soubor CESTA.json
 ## 8. Když něco nejde
 
 - **Stránka se neotevře:** otevřete v Chrome na telefonu adresu, kterou nástroj vypsal. Začíná `localhost`, vede tunelem ADB. Jen na ní smí prohlížeč držet rozsvícený displej.
-- **Více zařízení:** přidejte `--zarizeni` a označení z `adb devices`.
+- **Více různých zařízení:** přidejte `--zarizeni` a označení z `adb devices`.
 - **Krátký výpadek Wi-Fi:** vzorkování se obnoví samo, mezera je v protokolu. Když se ztratí celé připojení, zopakujte `adb connect` a měření.
 - **Zkouška bez odpojení USB:** `--presto` projde celý postup, příkon ale zůstane prázdný.
