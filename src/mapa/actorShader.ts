@@ -2,14 +2,17 @@ import { JOINT, PALETTE } from './models.ts';
 
 /**
  * Společný kód objektů pro 2D klienta i 3D referenci, aby se při srovnání lišilo
- * jen zakrývání. Světlo je globální: stejné slunce a nebe jako ve scéně,
- * bez vržených stínů. Původní obraz má pevné denní (ACTOR_DAY). Barva se počítá ve vrcholech, plochy jsou rovné.
+ * jen zakrývání. Světlo je globální: stejné slunce a nebe jako ve scéně. Kdo před
+ * tímto kódem definuje LOCAL, dodá podíl viditelného slunce a umělé světlo v místě objektu. Původní obraz má pevné denní (ACTOR_DAY). Barva se počítá ve vrcholech, plochy jsou rovné.
  */
 const f = (v: number) => v.toFixed(5);
 const lin = (h: number) => `vec3(${[16, 8, 0].map((s) => f((((h >> s) & 255) / 255) ** 2.2)).join(',')})`;
 export const ACTOR_GLSL = /* glsl */ `
 in vec3 aPos; in vec3 aNor; in vec2 aKind;
 in vec4 iPos; in vec4 iDir; in vec4 iA; in vec4 iB; in vec4 iC;
+#ifndef LOCAL
+#define LOCAL vec2(1.,0.)
+#endif
 uniform int uFlat; uniform vec3 uSunDir; uniform vec3 uSunTone; uniform vec3 uSkyTone; uniform vec3 uGroundTone;
 out vec3 vColour;
 const vec3 PALETTE[8]=vec3[8](${PALETTE.map(lin).join(',')});
@@ -36,7 +39,8 @@ vec3 actor(){
   vec3 N=n.x*fw+n.y*up+n.z*side;
   int slot=int(aKind.y+.5);
   vec3 c=slot==0?pow(iA.rgb,vec3(2.2)):slot==1?pow(iB.rgb,vec3(2.2)):slot==2?pow(iC.rgb,vec3(2.2)):PALETTE[slot];
-  vec3 light=uSunTone*max(0.,dot(N,uSunDir))+mix(uGroundTone,uSkyTone,.5*N.y+.5);
+  // Umělé světlo je jedno číslo na celý model; mírně víc shora, aby model nezplacatěl.
+  vec2 here=LOCAL; vec3 light=uSunTone*(max(0.,dot(N,uSunDir))*here.x)+mix(uGroundTone,uSkyTone,.5*N.y+.5)+here.y*(1.+.35*N.y);
   c*=light*(1./3.14159/.6);
   // ACES filmic ve tvaru, který používá three.js
   c=mat3(.59719,.076,.0284,.35458,.90834,.13383,.04823,.01566,.83777)*c;

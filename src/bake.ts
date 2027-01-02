@@ -13,6 +13,7 @@ import { NOMINAL, Rig } from './rig';
 import { buildScene, type SceneId, type StreetModel } from './scene';
 import { FIXED_ZOOM } from './view';
 import { planWays } from './ways';
+import { bakeWorld } from './worldBake';
 
 /**
  * Pracovní stránka bakeru. Sestaví scénu stejným kódem jako náhled a vykresluje
@@ -127,6 +128,8 @@ function data(group: THREE.Group, x: number, y: number, size: number, k: number,
   return px;
 }
 const send = async (path: string, body: Uint8Array<ArrayBuffer>) => { const r = await fetch(`/peceni/${path}`, { method: 'POST', body }); if (!r.ok) throw new Error(`${path}: ${r.status}`); };
+
+const short = (v: readonly number[]) => v.map((q) => Math.round(q * 1000) / 1000);
 
 const baker = {
   /** Vykreslí hloubku výřezu: jeden vzorek ve středu pixelu, 16 bitů, řádky shora. `group` volí skutečnou nebo pomocnou geometrii. */
@@ -261,12 +264,26 @@ const baker = {
       }
     });
   },
-  /** Umělé světlo: zdroje, osvit celého města v polovičním rozlišení a neon. */
-  async lamps() {
-    const t0 = performance.now(), g = model!.group, size = [imageSize[0], imageSize[1]] as const;
-    const neon = planNeon(model!, (p) => { const [u, v] = project(p.x, p.y, p.z), px = data(g, Math.round(u + origin[0]) - 2, Math.round(v + origin[1]) - 2, 4, 1, DEPTH_PASS), i = 2 * 16 + 8, D = range.lo.value + ((((px[i]! << 8) | px[i + 1]!) - 1) / 65534) * (range.hi.value - range.lo.value); return Math.abs(D - towards(p.x, p.y, p.z)) < 0.25; });
+  /** Zdroje umělého světla a neon; stejné pro osvit města i pro mapy objektů. */
+  sources() {
+    const neon = planNeon(model!, (p) => { const [u, v] = project(p.x, p.y, p.z), px = data(model!.group, Math.round(u + origin[0]) - 2, Math.round(v + origin[1]) - 2, 4, 1, DEPTH_PASS), i = 2 * 16 + 8, D = range.lo.value + ((((px[i]! << 8) | px[i + 1]!) - 1) / 65534) * (range.hi.value - range.lo.value); return Math.abs(D - towards(p.x, p.y, p.z)) < 0.25; });
     emitters = planLamps(model!, neon?.building ?? -1);
     if (neon) emitters.push(neonLamp(neon, emitters.length + 1));
+    return neon;
+  },
+  /** Seznam zdrojů tak, jak se ukládá do zdroje.json. */
+  listed: () => emitters.map((e) => ({ id: e.id, kind: e.kind, group: e.group, position: short(e.position), normal: e.normal && short(e.normal), power: short([e.power])[0]!, reach: e.reach, building: e.building, halo: e.halo })),
+  /** Mapy umělého světla pro pohyblivé objekty (iterace 05D2). */
+  async world() {
+    const t0 = performance.now();
+    if (!emitters.length) this.sources();
+    const r = bakeWorld(renderer, model!, emitters, planWays(model!.district!));
+    await send('bunka?id=objekty', r.body);
+    return { ...r.info, free: r.free, onRoutes: r.onRoutes, blocked: r.blocked, ms: performance.now() - t0 };
+  },
+  /** Umělé světlo: zdroje, osvit celého města v polovičním rozlišení a neon. */
+  async lamps() {
+    const t0 = performance.now(), g = model!.group, size = [imageSize[0], imageSize[1]] as const, neon = this.sources();
     const r = bakeLight(renderer, model!, emitters, origin, size, (target, pick, x, y) => {
       const z = FIXED_ZOOM, l = (x - origin[0]) / z, t = (origin[1] - y) / z, saved: [THREE.Mesh, THREE.Material | THREE.Material[], boolean][] = [], auto = renderer.shadowMap.enabled;
       Object.assign(camera, { left: l, right: l + target.width / z, top: t, bottom: t - target.height / z });
@@ -281,9 +298,8 @@ const baker = {
     await send('osvit?cast=1', r.fifth as Uint8Array<ArrayBuffer>);
     if (neon) await send('bunka?id=neon', neon.pixels);
     markGlow(model!, emitters);
-    const f = (v: readonly number[]) => v.map((q) => Math.round(q * 1000) / 1000);
-    return { w: r.w, h: r.h, maps: r.maps, ms, neon: neon && { corner: f(neon.corner), right: f(neon.right), down: f(neon.up), size: neon.size, text: neon.text, building: neon.building },
-      sources: emitters.map((e) => ({ id: e.id, kind: e.kind, group: e.group, position: f(e.position), normal: e.normal && f(e.normal), power: f([e.power])[0]!, reach: e.reach, building: e.building, halo: e.halo })), halos: emitters.filter((e) => e.halo).map((e) => [...f(e.bulb!.toArray()), e.halo, e.group]) };
+    return { w: r.w, h: r.h, maps: r.maps, ms, neon: neon && { corner: short(neon.corner), right: short(neon.right), down: short(neon.up), size: neon.size, text: neon.text, building: neon.building },
+      sources: this.listed(), halos: emitters.filter((e) => e.halo).map((e) => [...short(e.bulb!.toArray()), e.halo, e.group]) };
   },
   /** Svítící plochy výřezu v plném rozlišení. */
   async glow(x: number, y: number, size: number) {

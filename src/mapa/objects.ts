@@ -1,12 +1,13 @@
 import { ACTOR_DAY, ACTOR_FS, ACTOR_GLSL, BLOB_FS, BLOB_GLSL, BLOB_SIZE, FLAT } from './actorShader.ts';
 import { PX_PER_M, project, type Camera } from './grid.ts';
 import { WORLD_GLSL, program, uniforms } from './gl.ts';
+import { LOCAL_GLSL, type LocalLight, type Row } from './localLight.ts';
 import { CHOSEN } from './marks.ts';
 import { STRIDE, car, pedestrian, type Model } from './models.ts';
 import { PER_ACTOR, pose, type Actor } from './traffic.ts';
 
 const NAMES = ['aPos', 'aNor', 'aKind', 'iPos', 'iDir', 'iA', 'iB', 'iC'] as const;
-interface Batch { model: Model; car: boolean; actors: Actor[]; f: Float32Array; u: Uint32Array; buffer: WebGLBuffer; mesh: WebGLVertexArrayObject; blob: WebGLVertexArrayObject; shown: number; /** Který objekt je na kterém místě v bufferu. */ order: Uint16Array }
+interface Batch extends Row { model: Model; actors: Actor[]; f: Float32Array; u: Uint32Array; mesh: WebGLVertexArrayObject; blob: WebGLVertexArrayObject; /** Který objekt je na kterém místě v bufferu. */ order: Uint16Array }
 /** Pohyblivý objekt: druh a pořadí, stálé po dobu jedné zátěže. */
 export interface Mover { car: boolean; index: number }
 const YELLOW = `vec3(${CHOSEN.colour.map((v) => v.toFixed(4)).join(',')})`;
@@ -21,8 +22,8 @@ const PICK_FS = `precision highp float; precision highp int; flat in int vId; ou
 /** Chodci a vozy: jedna sdílená geometrie na druh a jedno vykreslení všech kusů najednou. */
 export class Objects {
   private batches: Batch[] = [];
-  private body!: { p: WebGLProgram; u: Record<'uCam' | 'uDepth' | 'uFlat' | 'uChosen' | 'uSunDir' | 'uSunTone' | 'uSkyTone' | 'uGroundTone', WebGLUniformLocation | null> };
-  /** Globální světlo objektů; místní osvětlení a vlastní stíny zatím nemají. */
+  private body!: { p: WebGLProgram; u: Record<'uCam' | 'uDepth' | 'uFlat' | 'uChosen' | 'uSunDir' | 'uSunTone' | 'uSkyTone' | 'uGroundTone' | 'uHere' | 'uRow', WebGLUniformLocation | null> };
+  /** Globální světlo objektů. Místní přidává `local`; vlastní stíny nevrhají. */
   lighting: typeof ACTOR_DAY = ACTOR_DAY;
   private who!: { p: WebGLProgram; u: Record<'uCam' | 'uDepth' | 'uFlat' | 'uBase', WebGLUniformLocation | null> };
   private ring!: { p: WebGLProgram; u: Record<'uCam' | 'uDepth' | 'uPos' | 'uDir' | 'uSize', WebGLUniformLocation | null>; vao: WebGLVertexArrayObject };
@@ -30,19 +31,23 @@ export class Objects {
   chosen: Mover | null = null;
   /** Zvýraznění vybraného objektu jde vypnout. */
   glow = true;
+  /** Osvětlení podle polohy (05D2); null u původního obrazu a starších sad. */
+  local: LocalLight | null = null;
+  /** Polohy pro tento snímek už jsou spočítané. */
+  private placed = false;
   private shade!: { p: WebGLProgram; u: Record<'uCam' | 'uDepth' | 'uBlob', WebGLUniformLocation | null> };
   private actors: { people: Actor[]; cars: Actor[] } = { people: [], cars: [] };
   mask = false;
   last = { people: 0, cars: 0, calls: 0, triangles: 0 };
   constructor(private gl: WebGL2RenderingContext) { this.init(); }
   init(): void {
-    const gl = this.gl, a = program(gl, `${ACTOR_GLSL}${WORLD_GLSL}uniform int uChosen; void main(){ gl_Position=screen(actor()); if(gl_InstanceID==uChosen) vColour=1.-(1.-vColour)*(1.-${YELLOW}*${CHOSEN.strength.toFixed(2)}); }`, ACTOR_FS, NAMES), b = program(gl, `${BLOB_GLSL}${WORLD_GLSL}void main(){ gl_Position=screen(blob()); }`, BLOB_FS, ['aCorner', 'iPos', 'iDir']);
-    this.body = { p: a, u: uniforms(gl, a, ['uCam', 'uDepth', 'uFlat', 'uChosen', 'uSunDir', 'uSunTone', 'uSkyTone', 'uGroundTone']) };
+    const gl = this.gl, a = program(gl, `${LOCAL_GLSL}${ACTOR_GLSL}${WORLD_GLSL}uniform int uChosen; void main(){ gl_Position=screen(actor()); if(gl_InstanceID==uChosen) vColour=1.-(1.-vColour)*(1.-${YELLOW}*${CHOSEN.strength.toFixed(2)}); }`, ACTOR_FS, NAMES), b = program(gl, `${BLOB_GLSL}${WORLD_GLSL}void main(){ gl_Position=screen(blob()); }`, BLOB_FS, ['aCorner', 'iPos', 'iDir']);
+    this.body = { p: a, u: uniforms(gl, a, ['uCam', 'uDepth', 'uFlat', 'uChosen', 'uSunDir', 'uSunTone', 'uSkyTone', 'uGroundTone', 'uHere', 'uRow']) };
     const w = program(gl, `${ACTOR_GLSL}${WORLD_GLSL}uniform int uBase; flat out int vId; void main(){ gl_Position=screen(actor()); vId=uBase+gl_InstanceID+1; }`, PICK_FS, NAMES), r = program(gl, RING_VS, RING_FS);
     this.who = { p: w, u: uniforms(gl, w, ['uCam', 'uDepth', 'uFlat', 'uBase']) };
     this.ring = { p: r, u: uniforms(gl, r, ['uCam', 'uDepth', 'uPos', 'uDir', 'uSize']), vao: gl.createVertexArray()! };
     this.shade = { p: b, u: uniforms(gl, b, ['uCam', 'uDepth', 'uBlob']) };
-    this.batches = [];
+    this.batches = []; this.placed = false;
     this.set(this.actors);
   }
   has(q: Mover): boolean { return q.index < (q.car ? this.actors.cars : this.actors.people).length; }
@@ -50,7 +55,8 @@ export class Objects {
   get memory(): number { return this.batches.reduce((s, b) => s + b.model.data.byteLength + b.f.byteLength, 0); }
   set(list: { people: Actor[]; cars: Actor[] }): void {
     const gl = this.gl;
-    for (const b of this.batches) { gl.deleteVertexArray(b.mesh); gl.deleteVertexArray(b.blob); gl.deleteBuffer(b.buffer); }
+    for (const b of this.batches) { gl.deleteVertexArray(b.mesh); gl.deleteVertexArray(b.blob); gl.deleteVertexArray(b.points); gl.deleteBuffer(b.buffer); }
+    this.placed = false;
     this.actors = list;
     this.batches = [[pedestrian(), false, list.people] as const, [car(), true, list.cars] as const].filter(([, , l]) => l.length).map(([model, isCar, actors]) => {
       const f = new Float32Array(actors.length * PER_ACTOR), buffer = gl.createBuffer()!, own = gl.createBuffer()!, corner = gl.createBuffer()!;
@@ -72,7 +78,7 @@ export class Objects {
       gl.enableVertexAttribArray(0); gl.vertexAttribPointer(0, 2, gl.FLOAT, false, 0, 0);
       instanced(1, false);
       gl.bindVertexArray(null);
-      return { model, car: isCar, actors, f, u: new Uint32Array(f.buffer), buffer, mesh, blob, shown: 0, order: new Uint16Array(actors.length) };
+      return { model, car: isCar, actors, f, u: new Uint32Array(f.buffer), buffer, mesh, blob, points: null, shown: 0, order: new Uint16Array(actors.length) };
     });
   }
   /** Spočítá polohy v čase t a do bufferu pošle jen objekty, které mohou zasáhnout výřez. */
@@ -98,7 +104,7 @@ export class Objects {
    */
   identify(c: Camera, cam: readonly [number, number, number, number], range: { lo: number; hi: number }, bias: number, t: number): (n: number) => Mover | null {
     const gl = this.gl, starts: { base: number; car: boolean; order: Uint16Array }[] = [];
-    this.cull(c, cam, t);
+    this.cull(c, cam, t); this.placed = false;
     gl.enable(gl.DEPTH_TEST); gl.depthFunc(gl.LEQUAL); gl.depthMask(true); gl.disable(gl.BLEND);
     gl.useProgram(this.who.p);
     gl.uniform4f(this.who.u.uCam, ...cam);
@@ -116,11 +122,25 @@ export class Objects {
     gl.bindVertexArray(null);
     return (n) => { for (const s of starts) if (n > s.base && n <= s.base + s.order.length) return { car: s.car, index: s.order[n - s.base - 1]! }; return null; };
   }
+  /** Před kreslením města: polohy tohoto snímku a světlo v místech objektů. */
+  prepare(c: Camera, cam: readonly [number, number, number, number], t: number, light: (rows: readonly Row[], width: number) => void): void {
+    if (!this.count) return;
+    this.cull(c, cam, t); this.placed = true;
+    light(this.batches, Math.max(this.actors.people.length, this.actors.cars.length));
+  }
+  /** Poloha a směr objektu, jak se naposledy poslaly na kartu, a jeho místo v textuře světla; null mimo výřez. */
+  find(q: Mover): { at: number; f: Float32Array } | null {
+    const b = this.batches.find((x) => x.car === q.car), at = b ? b.order.subarray(0, b.shown).indexOf(q.index) : -1;
+    return at < 0 ? null : { at, f: b!.f.slice(at * PER_ACTOR, (at + 1) * PER_ACTOR) };
+  }
+  /** Polohy všech objektů ve výřezu v půdorysu, pro náhled map. */
+  *places(): Generator<{ x: number; z: number; car: boolean }> { for (const b of this.batches) for (let i = 0; i < b.shown; i++) yield { x: b.f[i * PER_ACTOR]!, z: b.f[i * PER_ACTOR + 2]!, car: b.car }; }
   /** t v sekundách; bias v metrech ke kameře vyrovná hrubost hloubky. */
   draw(c: Camera, cam: readonly [number, number, number, number], range: { lo: number; hi: number }, bias: number, t: number): void {
     const gl = this.gl;
     const last = { people: 0, cars: 0, calls: 0, triangles: 0 };
-    this.cull(c, cam, t);
+    if (!this.placed) this.cull(c, cam, t);
+    this.placed = false;
     for (const b of this.batches) if (b.car) last.cars = b.shown; else last.people = b.shown;
     const pick = this.glow ? this.chosen : null, at = (b: Batch) => (pick && pick.car === b.car ? b.order.subarray(0, b.shown).indexOf(pick.index) : -1);
     gl.enable(gl.DEPTH_TEST); gl.depthFunc(gl.LEQUAL);
@@ -157,8 +177,11 @@ export class Objects {
     gl.uniform4f(this.body.u.uCam, ...cam);
     gl.uniform3f(this.body.u.uDepth, range.lo, range.hi, bias);
     gl.uniform3f(this.body.u.uSunDir, ...this.lighting.dir); gl.uniform3f(this.body.u.uSunTone, ...this.lighting.tone.sun); gl.uniform3f(this.body.u.uSkyTone, ...this.lighting.tone.sky); gl.uniform3f(this.body.u.uGroundTone, ...this.lighting.tone.ground);
+    const here = this.local?.result ?? null;
+    gl.activeTexture(gl.TEXTURE0); gl.bindTexture(gl.TEXTURE_2D, here); gl.uniform1i(this.body.u.uHere, 0);
     gl.enable(gl.CULL_FACE); gl.cullFace(gl.BACK);
     for (const b of this.batches) if (b.shown) {
+      gl.uniform1i(this.body.u.uRow, here ? (b.car ? 1 : 0) : -1);
       gl.uniform1i(this.body.u.uFlat, (b.car ? FLAT.car : 0) | (this.mask ? FLAT.mask : 0));
       gl.uniform1i(this.body.u.uChosen, at(b));
       gl.bindVertexArray(b.mesh); gl.drawArraysInstanced(gl.TRIANGLES, 0, b.model.vertices, b.shown);

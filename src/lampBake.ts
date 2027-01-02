@@ -70,9 +70,9 @@ export function neonLamp(n: NeonSign, id: number): Emitter {
 }
 
 /** Všechny neprůhledné trojúhelníky scény v jednom poli, aby šly rychle vybrat ty v dosahu zdroje. */
-function soup(group: THREE.Group): { pos: Float32Array; box: Float32Array } {
+export function soup(group: THREE.Group, glass = false): { pos: Float32Array; box: Float32Array } {
   const meshes: THREE.Mesh[] = [];
-  group.traverse((o) => { if (o instanceof THREE.Mesh && !(o.material as THREE.Material).transparent && o.name !== 'bulb') meshes.push(o); });
+  group.traverse((o) => { if (o instanceof THREE.Mesh && (glass || !(o.material as THREE.Material).transparent) && o.name !== 'bulb') meshes.push(o); });
   const parts = meshes.map((m) => { const g = m.geometry.index ? m.geometry.toNonIndexed() : m.geometry; return { a: g.attributes.position as THREE.BufferAttribute, w: m.matrixWorld }; });
   const n = parts.reduce((s, p) => s + p.a.count, 0), pos = new Float32Array(3 * n), box = new Float32Array((6 * n) / 3), v = new THREE.Vector3();
   let o = 0;
@@ -89,6 +89,44 @@ const FLOAT = { minFilter: THREE.NearestFilter, magFilter: THREE.NearestFilter, 
 const quad = new THREE.Mesh(new THREE.PlaneGeometry(2, 2)), flat = new THREE.OrthographicCamera(-1, 1, 1, -1, 0, 1);
 quad.frustumCulled = false;
 
+/** Nejbližší překážka od zdroje ve směru v; čte krychlovou mapu z `obstacles`. */
+export const BLOCKER_GLSL = `uniform sampler2D cube; uniform vec3 axis[6]; uniform vec3 over[6];
+      float blocker(vec3 v){ vec3 a=abs(v); int k=a.x>=a.y&&a.x>=a.z?(v.x>0.?0:1):a.y>=a.z?(v.y>0.?2:3):(v.z>0.?4:5);
+        vec3 f=axis[k], t=over[k], r=cross(f,t); float d=dot(v,f); vec2 q=clamp(vec2(dot(v,r),dot(v,t))/d*.5+.5,.5/${FACE}.,1.-.5/${FACE}.);
+        float b=texture(cube,(q+vec2(float(k%3),float(k/3)))/vec2(3.,2.)).r; return b==0.?1e9:b; }`;
+/** Krychlová mapa vzdáleností ze všech překážek v dosahu zdroje. Kreslí se znovu pro každý bod zdroje. */
+export function obstacles(renderer: THREE.WebGLRenderer, model: StreetModel) {
+  const all = soup(model.group), pick = new Float32Array(all.pos.length), geometry = new THREE.BufferGeometry(), attribute = new THREE.BufferAttribute(pick, 3);
+  attribute.setUsage(THREE.DynamicDrawUsage); geometry.setAttribute('position', attribute);
+  const eye = new THREE.PerspectiveCamera(90, 1, 0.02, 20), L = { value: new THREE.Vector3() }, skip = { value: 0.45 };
+  const far = new THREE.Mesh(geometry, new THREE.ShaderMaterial({ glslVersion: THREE.GLSL3, toneMapped: false, side: THREE.DoubleSide, uniforms: { L, skip }, vertexShader: 'out vec3 vP; void main(){ vP=position; gl_Position=projectionMatrix*viewMatrix*vec4(position,1.); }', fragmentShader: 'precision highp float; uniform vec3 L; uniform float skip; in vec3 vP; out vec4 o; void main(){ float d=distance(vP,L); if(d<skip) discard; o=vec4(d); }' }));
+  far.frustumCulled = false;
+  const cube = new THREE.WebGLRenderTarget(3 * FACE, 2 * FACE, { ...FLOAT, format: THREE.RedFormat, type: THREE.FloatType });
+  return {
+    L, uniforms: { cube: { value: cube.texture }, axis: { value: FACES.map((f) => new THREE.Vector3(f[0], f[1], f[2])) }, over: { value: FACES.map((f) => new THREE.Vector3(f[3], f[4], f[5])) } },
+    /** Bližší překážky než `near` jsou vlastní konstrukce zdroje a nestíní. */
+    draw(p: THREE.Vector3, r: number, near: number): void {
+      let n = 0;
+      for (let t = 0, b = all.box; 6 * t < b.length; t++) {
+        const i = 6 * t;
+        if (b[i]! > p.x + r || b[i + 3]! < p.x - r || b[i + 1]! > p.y + r || b[i + 4]! < p.y - r || b[i + 2]! > p.z + r || b[i + 5]! < p.z - r) continue;
+        pick.set(all.pos.subarray(9 * t, 9 * t + 9), n); n += 9;
+      }
+      attribute.clearUpdateRanges(); attribute.addUpdateRange(0, n); attribute.needsUpdate = true;
+      geometry.setDrawRange(0, n / 3);
+      L.value.copy(p); skip.value = near; eye.far = r + 1; eye.updateProjectionMatrix();
+      renderer.setRenderTarget(cube); renderer.setScissorTest(false); cube.viewport.set(0, 0, 3 * FACE, 2 * FACE); cube.scissorTest = false; renderer.setRenderTarget(cube); renderer.clear();
+      FACES.forEach((f, k) => {
+        cube.viewport.set((k % 3) * FACE, Math.floor(k / 3) * FACE, FACE, FACE);
+        renderer.setRenderTarget(cube);
+        eye.position.copy(p); eye.up.set(f[3], f[4], f[5]); eye.lookAt(p.x + f[0], p.y + f[1], p.z + f[2]); eye.updateMatrixWorld();
+        renderer.render(far, eye);
+      });
+    },
+    dispose(): void { cube.dispose(); geometry.dispose(); },
+  };
+}
+
 /**
  * Osvit celého města umělým světlem. Počítá se ve čtyřech dílech v plném rozlišení
  * obrazu a ukládá se průměr 2 × 2 pixelů, aby úzké hrany nezubatěly. Pro každý bod zdroje
@@ -104,19 +142,12 @@ export function bakeLight(renderer: THREE.WebGLRenderer, model: StreetModel, emi
   const spot = three('o=vec4(vP,1.);');
   const where = [...spot, new THREE.ShaderMaterial({ ...K, side: THREE.DoubleSide, vertexShader: gVS, fragmentShader: 'precision highp float; in vec3 vP; out vec4 o; void main(){ o=vec4(vP,2.); }' })], turn = three('o=vec4(n,1.);');
 
-  const all = soup(model.group), pick = new Float32Array(all.pos.length), geometry = new THREE.BufferGeometry(), attribute = new THREE.BufferAttribute(pick, 3);
-  attribute.setUsage(THREE.DynamicDrawUsage); geometry.setAttribute('position', attribute);
-  const eye = new THREE.PerspectiveCamera(90, 1, 0.02, 20), L = { value: new THREE.Vector3() }, skip = { value: 0.45 };
-  const far = new THREE.Mesh(geometry, new THREE.ShaderMaterial({ ...K, side: THREE.DoubleSide, uniforms: { L, skip }, vertexShader: 'out vec3 vP; void main(){ vP=position; gl_Position=projectionMatrix*viewMatrix*vec4(position,1.); }', fragmentShader: 'precision highp float; uniform vec3 L; uniform float skip; in vec3 vP; out vec4 o; void main(){ float d=distance(vP,L); if(d<skip) discard; o=vec4(d); }' }));
-  far.frustumCulled = false;
-  const cube = new THREE.WebGLRenderTarget(3 * FACE, 2 * FACE, { ...FLOAT, format: THREE.RedFormat, type: THREE.FloatType });
+  const cube = obstacles(renderer, model), { L } = cube;
   const sums = [0, 1].map(() => new THREE.WebGLRenderTarget(w, h, { ...FLOAT, type: THREE.HalfFloatType, depthBuffer: false }));
-  const u = { L, place: { value: place.texture }, face: { value: face.texture }, cube: { value: cube.texture }, dir: { value: new THREE.Vector4() }, power: { value: 0 }, reach: { value: 1 }, mask: { value: new THREE.Vector4() }, room: { value: new THREE.Vector4() }, axis: { value: FACES.map((f) => new THREE.Vector3(f[0], f[1], f[2])) }, over: { value: FACES.map((f) => new THREE.Vector3(f[3], f[4], f[5])) } };
+  const u = { L, place: { value: place.texture }, face: { value: face.texture }, ...cube.uniforms, dir: { value: new THREE.Vector4() }, power: { value: 0 }, reach: { value: 1 }, mask: { value: new THREE.Vector4() }, room: { value: new THREE.Vector4() } };
   const light = new THREE.ShaderMaterial({ ...K, uniforms: u, depthTest: false, depthWrite: false, transparent: true, blending: THREE.CustomBlending, blendSrc: THREE.OneFactor, blendDst: THREE.OneFactor, blendEquation: THREE.AddEquation, vertexShader: 'void main(){ gl_Position=vec4(position.xy,0.,1.); }',
-    fragmentShader: `precision highp float; uniform sampler2D place,face,cube; uniform vec3 L; uniform vec4 dir; uniform float power,reach; uniform vec4 mask; uniform vec4 room; uniform vec3 axis[6]; uniform vec3 over[6]; out vec4 o;
-      float blocker(vec3 v){ vec3 a=abs(v); int k=a.x>=a.y&&a.x>=a.z?(v.x>0.?0:1):a.y>=a.z?(v.y>0.?2:3):(v.z>0.?4:5);
-        vec3 f=axis[k], t=over[k], r=cross(f,t); float d=dot(v,f); vec2 q=clamp(vec2(dot(v,r),dot(v,t))/d*.5+.5,.5/${FACE}.,1.-.5/${FACE}.);
-        float b=texture(cube,(q+vec2(float(k%3),float(k/3)))/vec2(3.,2.)).r; return b==0.?1e9:b; }
+    fragmentShader: `precision highp float; uniform sampler2D place,face; uniform vec3 L; uniform vec4 dir; uniform float power,reach; uniform vec4 mask; uniform vec4 room; out vec4 o;
+      ${BLOCKER_GLSL}
       void main(){ ivec2 q=ivec2(gl_FragCoord.xy); vec4 P=texelFetch(place,q,0); if(P.a==0.) discard; vec3 n=texelFetch(face,q,0).xyz, v=P.xyz-L; float d=length(v); if(d>=reach) discard;
         // Vnitřek výlohy osvětluje jen ona sama, a to rovnoměrně.
         if(P.a>1.5){ if(d>3.5||abs(dot(v,room.xyz))>room.w) discard; o=mask*${INSIDE.toFixed(2)}; return; }
@@ -142,22 +173,7 @@ export function bakeLight(renderer: THREE.WebGLRenderer, model: StreetModel, emi
     const [a, c] = project(p.x, p.y, p.z), R = r * 44.1 + 3, x = a + origin[0] - X * w, y = h - (c + origin[1] - Y * h);
     const x0 = Math.max(0, Math.floor(x - R)), y0 = Math.max(0, Math.floor(y - R)), x1 = Math.min(w, Math.ceil(x + R)), y1 = Math.min(h, Math.ceil(y + R));
     if (x1 <= x0 || y1 <= y0) continue;
-    let n = 0;
-    for (let t = 0, b = all.box; 6 * t < b.length; t++) {
-      const i = 6 * t;
-      if (b[i]! > p.x + r || b[i + 3]! < p.x - r || b[i + 1]! > p.y + r || b[i + 4]! < p.y - r || b[i + 2]! > p.z + r || b[i + 5]! < p.z - r) continue;
-      pick.set(all.pos.subarray(9 * t, 9 * t + 9), n); n += 9;
-    }
-    attribute.clearUpdateRanges(); attribute.addUpdateRange(0, n); attribute.needsUpdate = true;
-    geometry.setDrawRange(0, n / 3);
-    L.value.copy(p); skip.value = e.normal ? 0.12 : 0.45; eye.far = r + 1; eye.updateProjectionMatrix();
-    renderer.setRenderTarget(cube); renderer.setScissorTest(false); cube.viewport.set(0, 0, 3 * FACE, 2 * FACE); cube.scissorTest = false; renderer.setRenderTarget(cube); renderer.clear();
-    FACES.forEach((f, k) => {
-      cube.viewport.set((k % 3) * FACE, Math.floor(k / 3) * FACE, FACE, FACE);
-      renderer.setRenderTarget(cube);
-      eye.position.copy(p); eye.up.set(f[3], f[4], f[5]); eye.lookAt(p.x + f[0], p.y + f[1], p.z + f[2]); eye.updateMatrixWorld();
-      renderer.render(far, eye);
-    });
+    cube.draw(p, r, e.normal ? 0.12 : 0.45);
     maps++;
     const out = sums[e.group < 4 ? 0 : 1]!;
     out.scissor.set(x0, y0, x1 - x0, y1 - y0); out.scissorTest = true;

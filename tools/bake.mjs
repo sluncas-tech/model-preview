@@ -1,7 +1,7 @@
 // Upeče čtvrť do dlaždic: npm run bake -- --seed roma
 import { createHash } from 'node:crypto';
 import { existsSync } from 'node:fs';
-import { mkdir, rename, rm, writeFile } from 'node:fs/promises';
+import { cp, mkdir, readFile, rename, rm, writeFile } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
 import { performance } from 'node:perf_hooks';
 import { deflateRawSync } from 'node:zlib';
@@ -11,9 +11,11 @@ import { GUTTER, LEVELS, PX_PER_M, TILE, levelSize } from '../src/mapa/grid.ts';
 import { packDepth } from '../src/mapa/depth.ts';
 import { packIds } from '../src/mapa/ids.ts';
 import { GROUPS, packLamps } from '../src/mapa/lamps.ts';
+import { LOCAL_VERSION } from '../src/mapa/local.ts';
 import { packNormals } from '../src/mapa/normals.ts';
 import { DepthLevel, RawLevel, reduce, Field, reduceDepth, reduceGlow, reduceIds, reduceNormals, tileImage } from './pyramid.mjs';
 import { ROOT, SETS, listen, option } from './server.mjs';
+import { codeName, identity } from './version.mjs';
 
 if (process.argv.includes('--help')) {
   console.log(`npm run bake -- [volby]
@@ -25,14 +27,20 @@ if (process.argv.includes('--help')) {
   --vyrez 1024          strana vykreslovaného výřezu v px (násobek ${TILE})
   --format webp|png     formát dlaždic
   --porovnat            změří formáty obrazu i hloubky a odchylku pomocné geometrie
+  --doplnit <složka>    vezme hotovou sadu z této složky beze změny a přidá jen mapy
+                        světla pro objekty (iterace 05D2); --kamen a --spara se převezmou
   --bez-zakryti         jen obraz, bez hloubky, pomocné geometrie, tras a denního cyklu
   --prohlizec <cesta>   spustitelný soubor prohlížeče, jinak Chrome nebo Edge
   --okno                prohlížeč viditelně, ne na pozadí`);
   process.exit(0);
 }
-const seed = option('seed', 'collina-1934'), stone = Number(option('kamen', '4')), joint = Number(option('spara', '0.12'));
-const id = option('id', seed), sets = resolve(option('sady', SETS)), step = Number(option('vyrez', '1024')), format = option('format', 'webp');
+const source = option('doplnit', ''), seedOrId = option('seed', 'collina-1934'), id = option('id', seedOrId);
+const old = source ? JSON.parse(await readFile(join(resolve(source), id, 'manifest.json'), 'utf8').catch(() => { console.error(`Sada „${id}“ ve složce ${resolve(source)} není.`); process.exit(1); })) : null;
+const seed = old?.seed ?? seedOrId, stone = old?.material.stone ?? Number(option('kamen', '4')), joint = old?.material.joint ?? Number(option('spara', '0.12')), code = identity();
+const sets = resolve(option('sady', SETS)), step = Number(option('vyrez', '1024')), format = option('format', 'webp');
 const fail = (m) => { console.error(m); process.exit(1); };
+if (old && (!old.lamps || !old.traffic)) fail('Doplnit jde jen sadu s umělým osvětlením (05D1b).');
+if (source && resolve(source) === sets) fail('--doplnit čte z jiné složky, než do které se ukládá; zdrojová sada se nemění.');
 if (!/^[\p{L}\p{N}][\p{L}\p{N} ._-]*$/u.test(id)) fail('Název sady smí obsahovat jen písmena, číslice, mezery, tečky, podtržítka a pomlčky.');
 if (!(stone >= 0.75 && stone <= 5) || !(joint >= 0.04 && joint <= 0.3)) fail('--kamen musí být 0,75 až 5 a --spara 0,04 až 0,3.');
 if (!Number.isInteger(step / TILE) || step < TILE) fail(`--vyrez musí být násobek ${TILE}.`);
@@ -101,6 +109,24 @@ try {
   const info = await timed('priprava', () => page.evaluate((o) => window.baker.prepare(o), { scene: 'nepravidelna', seed, stone, joint }));
   const off = await page.evaluate('baker.projectionError()');
   if (off > 0.01) fail(`Projekce bakeru a mřížky se liší o ${off} px.`);
+  // ── Světlo na pohyblivých objektech (iterace 05D2) ──
+  const objectLight = async () => {
+    const r = await timed('objektyVypocet', () => page.evaluate('baker.world()')), raw = cellFiles.get('objekty'), z = deflateRawSync(raw, { level: 9 }), { ms: spent, free, onRoutes, blocked, ...grid } = r;
+    await writeFile(join(temp, 'objekty.bin'), z);
+    console.log(`Světlo objektů: ${grid.nx} × ${grid.nz} vzorků po ${grid.step} m, dlaždice ${grid.tiles.join(' + ')} z ${grid.of}, ${(raw.length / 1024).toFixed(0)} → ${(z.length / 1024).toFixed(1)} kB za ${(spent / 1000).toFixed(1)} s; největší osvit ${grid.peak.join(' / ')} z ${grid.max}; volných ${(100 * free / grid.nx / grid.nz).toFixed(0)} % vzorků, na trasách mimo volný prostor ${blocked} z ${onRoutes}, výška tras se od mapy liší nejvýš o ${grid.drift} m`);
+    return { version: LOCAL_VERSION, path: 'objekty.bin', build: createHash('sha1').update(raw).digest('hex').slice(0, 10), ...grid, bytes: z.length, code };
+  };
+  if (old) {
+    if (info.fingerprint !== old.fingerprint) fail(`Scéna se od sady liší (otisk ${info.fingerprint}, sada ${old.fingerprint}). Sadu je třeba upéct celou.`);
+    await cp(join(resolve(source), id), temp, { recursive: true });
+    const actors = await objectLight(), listed = await page.evaluate('baker.listed()');
+    // Stejné zdroje jako v uloženém osvitu města, jinak by objekt a zem pod ním svítily jinak.
+    if (JSON.stringify(listed) !== JSON.stringify(JSON.parse(await readFile(join(temp, 'zdroje.json'), 'utf8')).zdroje)) fail('Zdroje světla se od sady liší. Sadu je třeba upéct celou.');
+    await writeFile(join(temp, 'manifest.json'), JSON.stringify({ ...old, actors }, null, 1));
+    await rm(target, { recursive: true, force: true });
+    await rename(temp, target);
+    console.log(`Hotovo za ${((performance.now() - began) / 1000).toFixed(1)} s, kód ${codeName(code)}: ${target}`);
+  } else {
   const soft = /swiftshader|llvmpipe|software|basic render/i.test(info.environment.gpu);
   console.log(`Vykresluje: ${info.environment.gpu}${soft ? ' (softwarově, bez grafické karty)' : ''}`);
 
@@ -267,7 +293,8 @@ try {
     if (lit.neon) await writeFile(join(temp, 'neon.bin'), deflateRawSync(cellFiles.get('neon'), { level: 9 }));
     // Podklad pro pozdější místní světlo pohyblivých objektů: kdo, odkud a jak silně svítí.
     await writeFile(join(temp, 'zdroje.json'), JSON.stringify({ jednotky: 'metry; power je osvit ve vzdálenosti 1 m ve stejných jednotkách jako slunce; útlum d^-1.8 · (1 - (d/reach)^4)^2', skupiny: GROUPS, zdroje: lit.sources }, null, 1));
-    lamps = { lamps: { path: 'svetla/{px}/{i}_{j}.bin', bytes: totals, present: filled, groups, glow: shine, halos: lit.halos, neon: lit.neon && { path: 'neon.bin', ...lit.neon }, sources: 'zdroje.json' } };
+    const actors = await objectLight();
+    lamps = { actors, lamps: { path: 'svetla/{px}/{i}_{j}.bin', bytes: totals, present: filled, groups, glow: shine, halos: lit.halos, neon: lit.neon && { path: 'neon.bin', ...lit.neon }, sources: 'zdroje.json' } };
     console.log(`Umělé světlo: ${lit.sources.length} zdrojů (${groups.map((g) => g.sources).join(' + ')}), ${lit.maps} map zákrytu za ${(lit.ms / 1000).toFixed(1)} s, ${totals.map((b) => (b / 1024).toFixed(0)).join(' + ')} kB, neon: ${lit.neon?.text ?? 'žádný'}`);
 
     baseTop = new RawLevel(...info.size);
@@ -310,7 +337,7 @@ try {
   const round = (o) => Object.fromEntries(Object.entries(o).map(([k, v]) => [k, Math.round(v)]));
   const build = createHash('sha1').update(JSON.stringify([info.fingerprint, stone, joint, info.environment.gpu, levels.map((l) => l.bytes), hiding?.depth.bytes, hiding?.geometry.bytes, identity?.ids.bytes, sunlight?.sunlight.base.bytes, sunlight?.sunlight.normals.bytes, sunlight?.sunlight.casters.bytes, lamps?.lamps.bytes])).digest('hex').slice(0, 10);
   const manifest = {
-    version: 1, id, build, scene: 'nepravidelna', seed, fingerprint: info.fingerprint,
+    version: 1, id, build, code, scene: 'nepravidelna', seed, fingerprint: info.fingerprint,
     material: { mode: 'D', stone, joint }, light: 'den',
     projection: { kind: 'isometric', pxPerMetre: PX_PER_M, u: '(x - z) * 36 * cos(30°)', v: '(x + z) * 18 - y * 36' },
     origin: info.origin, size: info.size, tile: TILE, gutter: GUTTER, format, path: `{px}/{i}_{j}.${format}`, levels, ...hiding, ...identity, ...sunlight, ...lamps,
@@ -323,6 +350,7 @@ try {
   await rename(temp, target);
   console.log(`Hotovo za ${(ms.celkem / 1000).toFixed(1)} s: ${target}`);
   console.log(manifest.timing);
+  }
 } finally {
   await browser.close();
   server.close();

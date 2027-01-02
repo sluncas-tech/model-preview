@@ -244,6 +244,11 @@ export class Sunlight {
     for (let i = 0; i < 3; i++) if (use(i)) t.versions[i] = this.states.slots[i]!.version;
     t.lit = true;
   }
+  /** Pro objekty mimo obraz: mapy stínů, jejich matice a váhy právě prolínaných stavů. Bez vržených stínů jsou váhy nulové; null, dokud žádný stav není. */
+  get receivers(): { maps: WebGLTexture[]; matrix: Float32Array; dir: number[]; texel: number[]; weights: number[] } | null {
+    if (this.maps.length < 3 || !this.states.any) return null;
+    return { maps: this.maps.map((q) => q.tex), matrix: Float32Array.from(this.maps.flatMap((q) => [...q.matrix])), dir: this.maps.flatMap((q) => [...q.dir]), texel: this.maps.map((q) => q.texel[0]), weights: this.shadow ? [...this.states.weights] : [0, 0, 0] };
+  }
   /** Nastaví skládání snímku podle času a vah stavů. */
   apply(p: Painter): void { p.lighting = { tone: this.tone, weights: this.states.weights }; }
 }

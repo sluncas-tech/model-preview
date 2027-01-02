@@ -94,6 +94,7 @@ export class TileMap {
       const L = this.lamps;
       if (L) { L.frame(performance.now(), this.sun.hour, this.sun.rate, this.painter, list, [...this.needed].every((k) => this.cache.has(k))); this.painter.lamps = L.active ? L.colours : null; } else this.painter.lamps = null;
     }
+    this.before?.();
     this.composing?.();
     this.last = { level, need: need.length, ...this.compose(c, need, this.marks, this.sun) };
     if (this.ready.size) this.changed();
@@ -101,6 +102,8 @@ export class TileMap {
   /** Nakreslí dlaždice do právě nastaveného cíle; co chybí, nahradí jinou úrovní. */
   /** Zavolá se těsně před skládáním obrazu; měření tím oddělí čas grafické karty. */
   composing: (() => void) | null = null;
+  /** Práce do vlastních cílů, která už zná světlo tohoto snímku. Později by mobilní karta musela obraz uložit a zase načíst. */
+  before: (() => void) | null = null;
   private compose(c: Camera, need: TileId[], marks: Marks | null, sun: Sunlight | null = null): { missing: number; coarse: number; drawn: number } {
     this.painter.begin(c, this.deep, !!sun);
     let missing = 0, coarse = 0, drawn = 0;

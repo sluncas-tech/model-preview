@@ -3,8 +3,8 @@
 html, body { height: 100%; }
 /* Stejné pozadí jako 3D náhled, aby šlo snímky porovnat. */
 body { margin: 0; overflow: hidden; overscroll-behavior: none; color: var(--ink); background: linear-gradient(#dfe6e4, #ece2cd 70%, #e2d3b6); }
-canvas { display: block; width: 100vw; height: 100dvh; touch-action: none; cursor: grab; outline: none; }
-canvas:active { cursor: grabbing; }
+#map { display: block; width: 100vw; height: 100dvh; touch-action: none; cursor: grab; outline: none; }
+#map:active { cursor: grabbing; }
 button, select { font: inherit; color: inherit; min-height: 40px; padding: 6px 11px; border: 1px solid var(--line); border-radius: 4px; background: var(--paper); cursor: pointer; }
 button:hover, button[aria-pressed="true"] { border-color: var(--accent); color: var(--accent); }
 :focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
@@ -25,11 +25,16 @@ button:disabled, select:disabled { opacity: 0.5; cursor: default; }
 #result div { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
 #dock { max-height: calc(100dvh - 120px); overflow-y: auto; position: fixed; left: 10px; bottom: calc(max(10px, env(safe-area-inset-bottom)) + 52px); max-width: calc(100vw - 20px); display: grid; justify-items: start; gap: 8px; pointer-events: none; }
 #dock > * { pointer-events: auto; }
-#lamps { width: 300px; max-width: 100%; padding: 0 11px; border: 1px solid var(--line); border-radius: 6px; background: var(--paper); }
-#lamps summary { min-height: 40px; padding: 9px 0; cursor: pointer; }
-#lamps div { display: flex; flex-wrap: wrap; gap: 0 14px; padding-bottom: 8px; }
-#lamps label { display: flex; align-items: center; gap: 6px; min-height: 40px; cursor: pointer; }
+#lamps, #d2 { width: 300px; max-width: 100%; padding: 0 11px; border: 1px solid var(--line); border-radius: 6px; background: var(--paper); }
+#lamps summary, #d2 summary { min-height: 40px; padding: 9px 0; cursor: pointer; }
+#lamps div, #d2 div { display: flex; flex-wrap: wrap; gap: 0 14px; padding-bottom: 8px; }
+#lamps label, #d2 label { display: flex; align-items: center; gap: 6px; min-height: 40px; cursor: pointer; }
 #sliders label { width: 100%; justify-content: space-between; min-height: 34px; }
+#d2 .row { justify-content: space-between; }
+#d2 select { max-width: 170px; }
+#d2 p { margin: 6px 0 10px; font-variant-numeric: tabular-nums; }
+#radius { width: 130px; accent-color: var(--accent); }
+#localMap { width: 100%; height: auto; border: 1px solid var(--line); image-rendering: pixelated; cursor: default; }
 #sliders input { width: 130px; accent-color: var(--accent); }
 #pick, #sun { display: grid; gap: 8px; padding: 9px 11px; border: 1px solid var(--line); border-radius: 6px; background: var(--paper); }
 #pick p, #sun p { display: flex; flex-wrap: wrap; gap: 0 8px; margin: 0; }
@@ -46,7 +51,7 @@ button:disabled, select:disabled { opacity: 0.5; cursor: default; }
 body.bare #bar, body.bare #status, body.bare #dock, body.bare #result { display: none; }
 /* Mezi běhy měření energie: tmavá obrazovka méně hřeje. */
 body.pauza { background: #000 !important; }
-body.pauza canvas { visibility: hidden; }
+body.pauza #map { visibility: hidden; }
 body.pauza #bar, body.pauza #dock, body.pauza #result { display: none; }
 [hidden] { display: none !important; }
 /* Na úzkém displeji má lišta víc řádků. Panely se posouvají pod ní a nezakryjí ji. */

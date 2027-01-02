@@ -29,10 +29,17 @@ export const MODES: readonly Mode[] = [
   { id: 'E5', name: 'celý den za 4 minuty od 5.00', hour: 5, lamps: true, ...drive60, rate: DAY_RATE, seconds: 240, fixed: true, warm: [13.5, 22] },
   { id: 'E6', name: 'noc 22.00, všechna umělá světla, nejvýš 30 FPS', hour: 22, lamps: true, ...drive60, fps: 30, warm: [22] },
 ];
+/** Jméno skupiny v souhrnu: běhy bez D2 i starší protokoly bez tohoto údaje si nechávají původní. */
+export const label = (id: string, d2?: boolean): string => (d2 ? `${id}+D2` : id);
+export interface Step { mode: Mode; r: number; d2: boolean }
+/** Pořadí běhů. Při srovnání D2 jdou oba stavy hned po sobě a kdo je první, se střídá mezi režimy i opakováními. */
+export function planRuns(modes: readonly Mode[], repeats: number, d2: 'vyp' | 'zap' | 'srovnat'): Step[] {
+  return Array.from({ length: repeats }, (_, r) => modes.flatMap((mode, i) => (d2 === 'srovnat' ? ((r + i) % 2 ? [true, false] : [false, true]) : [d2 === 'zap']).map((q) => ({ mode, r: r + 1, d2: q })))).flat();
+}
 export const hourAt = (m: Mode, t: number): number => (m.hour + (m.rate ? (m.rate * t) % m.span : 0)) % 24;
 
 /** Úkol od nástroje na počítači. */
-export type Job = { akce: 'mer'; beh: number; rezim: string; delka: number; metoda: 'A' | 'B'; zatez: [number, number] } | { akce: 'cekej'; text: string } | { akce: 'konec'; text: string };
+export type Job = { akce: 'mer'; beh: number; rezim: string; delka: number; metoda: 'A' | 'B'; zatez: [number, number]; /** Světlo na objektech podle polohy (05D2). */ d2?: boolean } | { akce: 'cekej'; text: string } | { akce: 'konec'; text: string };
 /** Značky jsou v čase telefonu (ms od 1970), stejné hodiny čte i vzorkování přes ADB. */
 export interface Driven { start: number; stop: number; intervals: number[]; work: number[] }
 /** Snímek se vynechá, když od posledního neuplynula skoro celá perioda; 4 ms jsou rezerva na kolísání. */
